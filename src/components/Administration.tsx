@@ -95,12 +95,18 @@ export function TeamManagement({ onExpired, onSupport }: { onExpired: (message: 
 
   async function changeAccess(member: AdminMember, action: 'suspend' | 'reactivate' | 'delete') {
     if (busy || (action === 'delete' && !window.confirm(`¿Borrar la cuenta de ${member.email}? Se eliminará su acceso. Las conversaciones y la guía seguirán en el negocio.`))) return;
-    await updateMember('/member-access', { accountId: member.id, action }, {
+    await saveChange('/member-access', { accountId: member.id, action }, {
       suspend: 'Cuenta suspendida.', reactivate: 'Cuenta reactivada. Si estaba pendiente de activación, genera otra invitación.', delete: 'Cuenta borrada.',
     }[action]);
   }
 
-  async function updateMember(path: string, input: Record<string, string>, message: string) {
+  async function changeBusinessAccess(business: AdminBusiness) {
+    const suspended = !business.suspended;
+    if (busy || (suspended && !window.confirm(`¿Suspender ${business.name}? Se cerrarán las sesiones de todo su equipo y se pausará la recepción y el envío de mensajes.`))) return;
+    await saveChange('/business-access', { businessId: business.id, suspended }, suspended ? 'Negocio suspendido.' : 'Negocio reactivado.');
+  }
+
+  async function saveChange(path: string, input: Record<string, string | boolean>, message: string) {
     if (busy) return;
     setBusy(true);
     setError('');
@@ -156,8 +162,16 @@ export function TeamManagement({ onExpired, onSupport }: { onExpired: (message: 
         {accessStatus && <p role="status">{accessStatus}</p>}
         {!loaded ? <p>{error ? 'No se pudo cargar la lista.' : 'Cargando lista…'}</p> : !businesses.length ? <p>Aún no hay negocios registrados.</p> :
           <ul className="admin-directory">{businesses.map(business => <li key={business.id}>
-            <div className="admin-business-header"><h3>{business.name}</h3>
-              {onSupport && <button className="secondary" type="button" disabled={busy} onClick={() => void openSupport(business.id)} aria-label={`Abrir soporte para ${business.name}`}>Abrir soporte</button>}</div>
+            <div className="admin-business-header">
+              <div className="admin-member-email"><h3>{business.name}</h3>
+                {onSupport && <span className={`pill ${business.suspended ? 'demo' : 'manual'}`}>{business.suspended ? 'Negocio suspendido' : 'Negocio activo'}</span>}</div>
+              {onSupport && <div className="admin-member-actions">
+                <button className={`secondary${business.suspended ? '' : ' danger'}`} type="button" disabled={busy}
+                  aria-label={`${business.suspended ? 'Reactivar' : 'Suspender'} negocio ${business.name}`}
+                  onClick={() => void changeBusinessAccess(business)}>{business.suspended ? 'Reactivar negocio' : 'Suspender negocio'}</button>
+                <button className="secondary" type="button" disabled={busy} onClick={() => void openSupport(business.id)} aria-label={`Abrir soporte para ${business.name}`}>Abrir soporte</button>
+              </div>}
+            </div>
             {business.members.length ? <ul>{business.members.map(member => <li key={member.id}>
               <div className="admin-member-email"><span>{member.email}</span><span>{member.businessRole === 'owner' ? 'Dueño' : 'Colaborador'}</span>
                 <span className={`pill ${member.active ? 'manual' : 'demo'}`}>{member.suspended ? 'Suspendido' : member.active ? 'Activo' : 'Invitado'}</span></div>
@@ -165,7 +179,7 @@ export function TeamManagement({ onExpired, onSupport }: { onExpired: (message: 
                 {member.businessRole === 'collaborator' && <button className="secondary" type="button" disabled={busy} aria-label={`Editar a ${member.email}`}
                   onClick={() => setEditing(member.id)}>Editar</button>}
                 {onSupport && !business.members.some(candidate => candidate.businessRole === 'owner') && <button className="secondary" type="button" disabled={busy}
-                  onClick={() => void updateMember('/member-owner', { accountId: member.id }, 'Dueño asignado.')}>Asignar como dueño</button>}
+                  onClick={() => void saveChange('/member-owner', { accountId: member.id }, 'Dueño asignado.')}>Asignar como dueño</button>}
                 <button className="secondary" type="button" disabled={busy} aria-label={`${member.suspended ? 'Reactivar' : 'Suspender'} a ${member.email}`}
                   onClick={() => void changeAccess(member, member.suspended ? 'reactivate' : 'suspend')}>{member.suspended ? 'Reactivar' : 'Suspender'}</button>
                 <button className="secondary danger" type="button" disabled={busy} aria-label={`Borrar a ${member.email}`}
@@ -174,7 +188,7 @@ export function TeamManagement({ onExpired, onSupport }: { onExpired: (message: 
               {editing === member.id && <form className="admin-member-edit" onSubmit={event => {
                 event.preventDefault();
                 const email = String(new FormData(event.currentTarget).get('email') ?? '');
-                void updateMember('/member-edit', { accountId: member.id, email }, 'Correo guardado.');
+                void saveChange('/member-edit', { accountId: member.id, email }, 'Correo guardado.');
               }}>
                 <label>Correo de acceso<input name="email" type="email" defaultValue={member.email} maxLength={254} required /></label>
                 <p>Al cambiar el correo, la persona deberá activar la cuenta con una invitación nueva.</p>

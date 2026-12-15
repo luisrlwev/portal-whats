@@ -11,7 +11,7 @@ export interface Session { name: string; email: string; displayPhone: string; de
 export interface AdminSession { role: 'superadmin'; email: string }
 export type PortalSession = Session | AdminSession;
 export interface AdminMember { id: string; email: string; active: boolean; suspended: boolean; businessRole: BusinessRole }
-export interface AdminBusiness { id: string; name: string; members: AdminMember[] }
+export interface AdminBusiness { id: string; name: string; suspended: boolean; members: AdminMember[] }
 export interface Invitation { url: string; expiresAt: number }
 export interface SupportAccess extends Omit<Session, 'businessRole'> { id: string; expiresAt: number }
 

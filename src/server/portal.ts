@@ -5,7 +5,7 @@ import { dirname } from 'node:path';
 import { knowledgeBusinessNameLimit, knowledgeFields } from '../types.ts';
 import { objectFields } from './types.ts';
 import type { PortalConfig } from './types.ts';
-import { AccountError, normalizeEmail, sessionLength } from './accounts.ts';
+import { AccountError, businessSuspendedMessage, normalizeEmail, sessionLength } from './accounts.ts';
 import { blankKnowledge, openStore } from './store.ts';
 import { createWhatsApp, HttpError, matchesSecret, validSignature } from './whatsapp.ts';
 
@@ -172,6 +172,14 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
         if (isTeamRoute && !actor) throw new HttpError(403, 'Solo el dueño puede administrar el equipo.');
         const actionPath = pathname.slice((isTeamRoute ? '/api/team' : '/api/admin').length);
         if (actionPath === '/businesses' && method === 'GET') return json(res, await store.accounts.listBusinesses(actor?.businessId));
+        if (isAdminRoute && actionPath === '/business-access' && method === 'POST') {
+          const { businessId: target, suspended } = objectFields(parseJson(await rawBody(req, 4000)));
+          if (typeof target !== 'string' || !/^(?:[ab]|[a-f0-9-]{36})$/.test(target) || typeof suspended !== 'boolean') {
+            throw new HttpError(400, 'Revisa el negocio y el estado de acceso.');
+          }
+          await store.accounts.changeBusinessAccess(target, suspended);
+          return json(res, { ok: true });
+        }
         if (method === 'POST' && (actionPath === '/member-access' || actionPath === '/member-edit' || (isAdminRoute && actionPath === '/member-owner'))) {
           const { accountId, action, email: submittedEmail } = objectFields(parseJson(await rawBody(req, 4000)));
           if (typeof accountId !== 'string' || !/^(?:legacy:[ab]|[a-f0-9-]{36})$/.test(accountId)) throw new HttpError(400, 'Selecciona una cuenta.');
@@ -233,6 +241,7 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
       }
       const business = await store.business(businessId);
       if (!business) throw new HttpError(401, 'Inicia sesión para continuar.');
+      if (business.suspended && account.role === 'member') throw new HttpError(403, businessSuspendedMessage);
       const connection = connections.get(business.id);
       if (method === 'GET' && pathname === '/api/session') {
         const { name, displayPhone } = business;

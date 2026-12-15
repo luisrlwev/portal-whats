@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, rmdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -10,6 +11,7 @@ import { loadConfig } from '../src/server/config.ts';
 import { openDatabase } from '../src/server/database.ts';
 import { createPortal } from '../src/server/portal.ts';
 import { blankKnowledge, openStore } from '../src/server/store.ts';
+import { createWhatsApp } from '../src/server/whatsapp.ts';
 
 test('migra las dos cuentas y permite al superadministrador invitar sin mezclar negocios', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'portal-admin-test-'));
@@ -130,7 +132,7 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
   const { data: current } = await request('/admin/invitations', { cookie: admin, method: 'POST', body: second, status: 201 });
   await request('/invitations/accept', { method: 'POST', body: { token: new URL(old.url).hash.slice(1), password }, status: 404 });
   await request('/invitations/accept', { method: 'POST', body: { token: new URL(current.url).hash.slice(1), password } });
-  const { cookie: teammate } = await request('/login', { method: 'POST', body: { email: second.email, password } });
+  let { cookie: teammate } = await request('/login', { method: 'POST', body: { email: second.email, password } });
   assert.equal((await request('/knowledge', { cookie: teammate })).data.content.services, 'Consulta privada');
   assert.equal((await request('/knowledge', { cookie: `portal_whats_session=${legacyToken}` })).data.content.services, 'Guía a');
 
@@ -198,12 +200,69 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
   } finally { await audit.close(); }
   await request(`/admin/support/${supportA.id}/knowledge`, { cookie: admin, status: 410 });
 
-  const { cookie: owner } = await request('/login', { method: 'POST', body: { email: firstEmail, password } });
+  let { cookie: owner } = await request('/login', { method: 'POST', body: { email: firstEmail, password } });
   const { data: team } = await request('/team/businesses', { cookie: owner });
   assert.deepEqual(team.map(item => item.id), [business.id]);
   const collaboratorId = team[0].members.find(member => member.email === second.email).id;
   const { data: otherTeam } = await request('/team/businesses', { cookie: `portal_whats_session=${legacyToken}` });
   assert.deepEqual(otherTeam.map(item => item.id), ['a']);
+
+  const duringPause = { businessId: business.id, email: 'invitacion-vigente@example.com' };
+  const { data: invitationBeforePause } = await request('/admin/invitations', { cookie: admin, method: 'POST', body: duringPause, status: 201 });
+  const individuallySuspended = { businessId: business.id, email: 'usuario-suspendido@example.com' };
+  await request('/admin/invitations', { cookie: admin, method: 'POST', body: individuallySuspended, status: 201 });
+  const { data: beforePause } = await request('/team/businesses', { cookie: owner });
+  const suspendedMember = beforePause[0].members.find(member => member.email === individuallySuspended.email);
+  await changeAccess(suspendedMember.id, 'suspend');
+  const activation = { token: new URL(invitationBeforePause.url).hash.slice(1), password };
+  const access = (suspended, cookie = admin, status = 200) => request('/admin/business-access', { cookie, method: 'POST', body: { businessId: business.id, suspended }, status });
+
+  const messagingStore = await openStore(runtimeConfig);
+  try {
+    const connection = { ...movedBusiness, id: business.id, wabaId: '101', phoneId: '201', token: 'fixture-whatsapp' };
+    const whatsapp = createWhatsApp(messagingStore, { ...runtimeConfig, businesses: [connection] });
+    function incoming(body) {
+      return { object: 'whatsapp_business_account', entry: [{ id: connection.wabaId, changes: [{ field: 'messages', value: {
+        metadata: { phone_number_id: connection.phoneId }, messages: [{ id: randomUUID(), from: '12025550100', type: 'text',
+          text: { body }, timestamp: Math.floor(Date.now() / 1000).toString() }],
+      } }] }] };
+    }
+    await whatsapp.ingest(incoming('Antes de la suspensión'));
+    const { conversations: [existingChat] } = await whatsapp.inbox(business.id, null, false);
+
+    await access(true, owner, 403);
+    await access(true);
+    await access(true);
+    const { data: pausedDirectory } = await request('/admin/businesses', { cookie: admin });
+    assert.equal(pausedDirectory.find(item => item.id === business.id).suspended, true);
+    assert.equal(pausedDirectory.find(item => item.id === 'a').suspended, false);
+    await request('/knowledge', { cookie: owner, status: 401 });
+    await request('/conversations', { cookie: teammate, status: 401 });
+    const { data: disabled } = await request('/login', { method: 'POST', body: { email: firstEmail, password }, status: 403 });
+    assert.match(disabled.error, /negocio está suspendido/);
+    await request('/invitations/accept', { method: 'POST', body: activation, status: 403 });
+    await request('/knowledge', { cookie: `portal_whats_session=${legacyToken}` });
+    await whatsapp.ingest(incoming('Durante la suspensión'));
+    await assert.rejects(whatsapp.send(connection, existingChat.id, { requestId: randomUUID(), body: 'Respuesta en pausa' }), /negocio está suspendido/);
+    const { data: suspendedSupport } = await startSupport(business.id);
+    assert.equal((await request(`/admin/support/${suspendedSupport.id}/knowledge`, { cookie: admin })).data.content.services, 'Consulta privada');
+
+    await access(false);
+    const { data: afterPause } = await request('/admin/businesses', { cookie: admin });
+    const resumed = afterPause.find(item => item.id === business.id);
+    assert.equal(resumed.suspended, false);
+    assert.equal(resumed.members.find(member => member.id === suspendedMember.id).suspended, true);
+    await request('/knowledge', { cookie: owner, status: 401 });
+    await request('/conversations', { cookie: teammate, status: 401 });
+    await request('/invitations/accept', { method: 'POST', body: activation });
+    await whatsapp.ingest(incoming('Después de reactivar'));
+    const { messages } = await whatsapp.thread(business.id, existingChat.id, null);
+    assert.deepEqual(messages.map(message => message.body).sort(), ['Antes de la suspensión', 'Después de reactivar']);
+  } finally { await messagingStore.close(); }
+
+  ({ cookie: owner } = await request('/login', { method: 'POST', body: { email: firstEmail, password } }));
+  ({ cookie: teammate } = await request('/login', { method: 'POST', body: { email: second.email, password } }));
+  assert.equal((await request('/knowledge', { cookie: owner })).data.content.services, 'Consulta privada');
   const replacementEmail = 'equipo-nuevo@example.com';
   const edit = { accountId: collaboratorId, email: replacementEmail };
   await request('/team/member-edit', { cookie: `portal_whats_session=${legacyToken}`, method: 'POST', body: edit, status: 404 });

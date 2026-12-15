@@ -4,6 +4,7 @@ import type { openStore } from './store.ts';
 import type { Queries } from './database.ts';
 import { objectFields } from './types.ts';
 import type { Business, ConversationRow, MessageRow, PortalConfig } from './types.ts';
+import { businessSuspendedMessage, findBusinessSuspension } from './accounts.ts';
 
 const replyWindow = 24 * 60 * 60 * 1000;
 const confirmed = ['accepted', 'sent', 'delivered', 'read'];
@@ -147,7 +148,7 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
           const phoneId = objectFields(value.metadata).phone_number_id;
           if (typeof entry.id !== 'string' || typeof phoneId !== 'string') continue;
           const business = connections.get(`${entry.id}:${phoneId}`);
-          if (!business) continue;
+          if (!business || await findBusinessSuspension(tx, business.id)) continue;
           const profiles = new Map<string, unknown>();
           for (const contact of entries(value.contacts)) {
             const item = objectFields(contact);
@@ -194,6 +195,7 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
       throw new HttpError(400, 'Escribe un mensaje de hasta 4,096 caracteres.');
     }
     const { message, target } = await transaction(async tx => {
+      if (await findBusinessSuspension(tx, business.id)) throw new HttpError(403, businessSuspendedMessage);
       const conversation = await findConversation(tx, business.id, id);
       if (!conversation) throw new HttpError(404, 'Conversación no encontrada.');
       const existing = await tx.get<MessageRow>('SELECT * FROM @messages WHERE business_id=? AND conversation_id=? AND request_id=?', business.id, id, requestId);
@@ -240,14 +242,17 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
   }
 
   async function simulate(businessId: string, id: string, body: unknown) {
-    const conversation = await findConversation(store, businessId, id);
-    if (!conversation) throw new HttpError(404, 'Conversación no encontrada.');
     const text = shortText(body, 4096);
     if (!text) throw new HttpError(400, 'Escribe un mensaje para la simulación.');
-    await transaction(tx => saveInbound(tx, businessId, {
-      id: `demo.${randomUUID()}`, from: conversation.contact_phone, from_user_id: conversation.contact_user_id,
-      type: 'text', text: { body: text }, timestamp: Math.floor(Date.now() / 1000),
-    }, new Map()));
+    await transaction(async tx => {
+      if (await findBusinessSuspension(tx, businessId)) throw new HttpError(403, businessSuspendedMessage);
+      const conversation = await findConversation(tx, businessId, id);
+      if (!conversation) throw new HttpError(404, 'Conversación no encontrada.');
+      await saveInbound(tx, businessId, {
+        id: `demo.${randomUUID()}`, from: conversation.contact_phone, from_user_id: conversation.contact_user_id,
+        type: 'text', text: { body: text }, timestamp: Math.floor(Date.now() / 1000),
+      }, new Map());
+    });
   }
 
   return { ingest, inbox, thread, send, simulate };

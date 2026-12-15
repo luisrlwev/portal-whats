@@ -35,6 +35,8 @@ Para practicar en la demo local, usa `node --experimental-strip-types scripts/bo
 
 En **Negocios y usuarios**, puedes suspender una cuenta para cerrar sus sesiones y detener su acceso, o reactivarla para que vuelva a iniciar sesión. Si suspendes una invitación pendiente, genera otra después de reactivar la cuenta. **Borrar** elimina el acceso del usuario después de confirmarlo. La bandeja y la base de conocimiento siguen disponibles en el negocio.
 
+Desde la ficha de un negocio, el superadministrador puede usar **Suspender negocio** para cerrar las sesiones de todo su equipo, pausar la recepción y el envío de mensajes en el portal y detener la activación de invitaciones. El historial y la guía se conservan. **Reactivar negocio** restablece el acceso de las cuentas habilitadas. Cada persona vuelve a iniciar sesión con su contraseña habitual.
+
 El primer usuario de un negocio nuevo es su dueño. Las cuentas iniciales del piloto y las de negocios previamente registrados con un solo usuario reciben ese perfil. Si un negocio tiene varios usuarios existentes y requiere asignar a su dueño, el superadministrador puede hacerlo en **Negocios y usuarios**.
 
 El dueño administra a sus colaboradores en **Equipo**. El superadministrador también puede hacerlo en **Negocios y usuarios**. Un colaborador puede responder conversaciones y agregar preguntas frecuentes de su negocio. El dueño puede editar la guía completa. Cambiar el correo de un colaborador cierra sus sesiones y requiere que active su cuenta con una invitación al correo nuevo. Si la cuenta está suspendida, reactívala y genera su invitación.

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { openDatabase } from './database.ts';
-import { accountSchema, accountStore, passwordHash, tokenHash, verifyPassword } from './accounts.ts';
+import { AccountError, accountSchema, accountStore, businessSuspendedMessage, findBusinessSuspension, passwordHash, tokenHash, verifyPassword } from './accounts.ts';
 import { PortalSetupError, startupDiagnostic } from './startup-error.ts';
 import { knowledgeBusinessNameLimit } from '../types.ts';
 import type { Knowledge, KnowledgeContent } from '../types.ts';
@@ -130,13 +130,14 @@ export async function openStore(config: PortalConfig) {
     throw new PortalSetupError(startupDiagnostic(error, stage));
   }
 
-  const { get, run, transaction } = db;
+  const { get, transaction } = db;
   return {
     ...db,
     accounts: accountStore(db, JSON.stringify(blankKnowledge())),
     business(businessId: string) {
-      return get<{ id: string; name: string; displayPhone: string }>(
-        `SELECT id, COALESCE(NULLIF(name, ''), id) AS name, display_phone AS "displayPhone" FROM @businesses WHERE id = ?`, businessId);
+      return get<{ id: string; name: string; displayPhone: string; suspended: boolean | number }>(`
+        SELECT b.id, COALESCE(NULLIF(b.name, ''), b.id) AS name, b.display_phone AS "displayPhone", s.business_id IS NOT NULL AS suspended
+        FROM @businesses b LEFT JOIN @suspended_businesses s ON s.business_id = b.id WHERE b.id = ?`, businessId);
     },
     async recordLoginAttempt(key: string) {
       const now = Date.now();
@@ -155,8 +156,11 @@ export async function openStore(config: PortalConfig) {
       return { version: row.version, content: { ...saved, businessName: saved.businessName || accountName.slice(0, knowledgeBusinessNameLimit) } };
     },
     saveKnowledge(businessId: string, version: number, content: KnowledgeContent) {
-      return run('UPDATE @knowledge SET content = ?, version = version + 1 WHERE business_id = ? AND version = ?',
-        JSON.stringify(content), businessId, version);
+      return transaction(async tx => {
+        if (await findBusinessSuspension(tx, businessId)) throw new AccountError(403, businessSuspendedMessage);
+        return tx.run('UPDATE @knowledge SET content = ?, version = version + 1 WHERE business_id = ? AND version = ?',
+          JSON.stringify(content), businessId, version);
+      });
     },
     seedDemo(businessId: string, content: KnowledgeContent, conversations: DemoThread[]) {
       return transaction(async tx => {
