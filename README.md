@@ -16,8 +16,22 @@ Desde `C:\xampp\htdocs\portal-whats`, ejecuta `npm.cmd ci` y luego `npm.cmd run 
 ## Activar los accesos en Vercel
 
 1. Conecta una base PostgreSQL exclusiva de `portal-whats`, por ejemplo Neon desde Vercel Marketplace. En las variables de entorno de **Production**, configura la URL privada con credenciales del servicio. El portal prefiere `DATABASE_URL_POOLED`, seguido de `DATABASE_URL` y `POSTGRES_URL`. El rol necesita permiso para crear y utilizar el esquema `portal_whats`. [PostgreSQL en Vercel](https://vercel.com/docs/postgres)
-2. Configura `PORTAL_ORIGIN=https://portal-whats.vercel.app` y define `BUSINESS_A_NAME`, `BUSINESS_A_EMAIL`, `BUSINESS_A_PASSWORD` y sus equivalentes `BUSINESS_B_*`. Cada cuenta requiere correo y contraseña distintos y cada contraseña debe tener al menos 16 caracteres. Guarda los valores solo en las variables privadas del proyecto.
-3. Despliega esta revisión usando Next.js y la salida predeterminada de compilación. En la primera petición a la API, el portal crea las tablas y las dos cuentas iniciales. Abre el portal e inicia sesión con cada correo. Ya puedes editar ambas bases de conocimiento. En PostgreSQL, las contraseñas de entorno sirven para el alta inicial. Un redeploy conserva las contraseñas, sesiones y datos guardados en la base.
+2. Configura `PORTAL_ORIGIN=https://portal-whats.vercel.app`. Conserva las variables de los dos negocios del piloto durante esta actualización. El portal incorpora sus cuentas y sesiones existentes al nuevo modelo y mantiene los identificadores de los negocios y sus datos.
+3. Despliega esta revisión usando Next.js y la salida predeterminada de compilación. Los negocios nuevos se crean desde el portal sin añadir variables a Vercel. Si empiezas con una base vacía, puedes dejar los bloques `BUSINESS_A_*` y `BUSINESS_B_*` sin definir.
+
+## Dar de alta al superadministrador
+
+1. En tu equipo, guarda `PORTAL_ORIGIN` y la conexión PostgreSQL de `portal-whats` (`DATABASE_URL` o `DATABASE_URL_POOLED`) en un archivo privado fuera del repositorio. Puedes obtener la conexión desde el proveedor de la base. Usa un correo propio que sea distinto de los correos de los negocios.
+2. Desde el directorio del proyecto, ejecuta este comando. Sustituye la ruta y el correo por los tuyos.
+
+   ```powershell
+   node --experimental-strip-types --env-file='C:\portal-private\portal-whats-admin.env' scripts/bootstrap-admin.mjs admin@ejemplo.com
+   ```
+
+3. Abre el enlace que aparece en tu terminal y elige tu contraseña. Es privado, vence en 48 horas y solo se puede usar una vez. Si vence antes de activarlo, puedes repetir el comando con el mismo correo para emitir otro. Después de activarlo, el comando rechaza nuevas altas de superadministrador.
+4. Inicia sesión con ese correo. En **Negocios y usuarios**, da de alta un negocio con el correo de su primer usuario, o invita a otro usuario a un negocio existente. Copia el enlace generado y compártelo directamente con esa persona. El portal no envía correo. Cada usuario activo entra únicamente al negocio asignado.
+
+Para practicar en la demo local, usa `node --experimental-strip-types scripts/bootstrap-admin.mjs admin@demo.example --demo` con la demo en ejecución.
 
 Puedes ejecutar la prueba contra PostgreSQL definiendo `PORTAL_TEST_DATABASE_URL` con una base de pruebas vacía y ejecutando `npm.cmd test`. La prueba crea sus dos cuentas de ejemplo, verifica la persistencia después de reiniciar el servidor y escribe datos de prueba en esa base.
 

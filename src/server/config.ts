@@ -54,7 +54,9 @@ export function loadConfig({ demo = false, env = process.env } = {}): PortalConf
     database = { kind: 'sqlite', path: dbPath };
   }
 
-  const businesses = ['A', 'B'].map((slot): Business => {
+  const slots = ['A', 'B'].filter(slot => ['NAME', 'EMAIL', 'PASSWORD', 'DISPLAY_PHONE', 'WABA_ID', 'PHONE_NUMBER_ID', 'ACCESS_TOKEN']
+    .some(key => env[`BUSINESS_${slot}_${key}`]?.trim()));
+  const businesses = slots.map((slot): Business => {
     const field = (name: string) => required(`BUSINESS_${slot}_${name}`);
     const optional = (name: string) => env[`BUSINESS_${slot}_${name}`]?.trim() || '';
     const wabaId = optional('WABA_ID');
@@ -82,11 +84,11 @@ export function loadConfig({ demo = false, env = process.env } = {}): PortalConf
     return business;
   });
   for (const [field, key] of [['email', 'EMAIL'], ['phoneId', 'PHONE_NUMBER_ID'], ['password', 'PASSWORD']] as const) {
-    if (businesses[0][field] && businesses[0][field] === businesses[1][field]) {
+    if (businesses.length === 2 && businesses[0][field] && businesses[0][field] === businesses[1][field]) {
       throw new PortalSetupError(`BUSINESS_A_${key} y BUSINESS_B_${key} deben tener valores distintos.`);
     }
   }
-  if (businesses[0].displayPhone && businesses[0].displayPhone.replace(/\D/g, '') === businesses[1].displayPhone.replace(/\D/g, '')) {
+  if (businesses.length === 2 && businesses[0].displayPhone && businesses[0].displayPhone.replace(/\D/g, '') === businesses[1].displayPhone.replace(/\D/g, '')) {
     throw new PortalSetupError('BUSINESS_A_DISPLAY_PHONE y BUSINESS_B_DISPLAY_PHONE deben tener números distintos.');
   }
   const meta = businesses.some(business => business.token) ? {

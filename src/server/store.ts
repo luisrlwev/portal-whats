@@ -1,31 +1,20 @@
-import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { openDatabase } from './database.ts';
+import { accountSchema, accountStore, passwordHash, tokenHash, verifyPassword } from './accounts.ts';
 import { PortalSetupError, startupDiagnostic } from './startup-error.ts';
 import { knowledgeBusinessNameLimit } from '../types.ts';
 import type { Knowledge, KnowledgeContent } from '../types.ts';
 import type { PortalConfig } from './types.ts';
 
-const sessionLength = 8 * 60 * 60 * 1000;
-const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
-const randomToken = () => randomBytes(32).toString('hex');
-
 export const blankKnowledge = (): KnowledgeContent => ({ businessName: '', services: '', terms: '', quoting: '', tone: '', humanSupport: '', faqs: [] });
-
-function passwordHash(password: string, salt = randomBytes(16).toString('hex')) {
-  return `${salt}:${scryptSync(password, salt, 64).toString('hex')}`;
-}
-
-function verifyPassword(password: string, stored: string) {
-  const [salt] = stored.split(':');
-  return timingSafeEqual(Buffer.from(passwordHash(password, salt)), Buffer.from(stored));
-}
 
 interface DemoThread { contact: string; name: string; texts: string[]; minutes?: number; pending?: boolean }
 
 const schema = `
     CREATE TABLE IF NOT EXISTS @portal_mode (mode TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS @businesses (
-      id TEXT PRIMARY KEY, waba_id TEXT NOT NULL, phone_id TEXT UNIQUE NOT NULL
+      id TEXT PRIMARY KEY, waba_id TEXT NOT NULL, phone_id TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL DEFAULT '', display_phone TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS @users (
       business_id TEXT PRIMARY KEY REFERENCES @businesses(id), email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL
@@ -70,6 +59,12 @@ export async function openStore(config: PortalConfig) {
       stage = 'Preparación del esquema portal_whats';
       if (postgres) await exec('CREATE SCHEMA IF NOT EXISTS portal_whats;');
       await exec(schema);
+      await exec(accountSchema);
+      const businessColumns = postgres
+        ? await all<{ name: string }>("SELECT column_name AS name FROM information_schema.columns WHERE table_schema='portal_whats' AND table_name='businesses'")
+        : await all<{ name: string }>('PRAGMA table_info(businesses)');
+      if (!businessColumns.some(column => column.name === 'name')) await exec("ALTER TABLE @businesses ADD COLUMN name TEXT NOT NULL DEFAULT '';");
+      if (!businessColumns.some(column => column.name === 'display_phone')) await exec("ALTER TABLE @businesses ADD COLUMN display_phone TEXT NOT NULL DEFAULT '';");
       if (!postgres) {
         const columns = await all<{ name: string }>('PRAGMA table_info(conversations)');
         if (!columns.some(column => column.name === 'contact_phone')) await exec(`
@@ -87,26 +82,37 @@ export async function openStore(config: PortalConfig) {
       const existing = await get<{ mode: string }>('SELECT mode FROM @portal_mode');
       if (existing && existing.mode !== mode) throw new PortalSetupError('Usa bases distintas para demo y operación real.');
       await run('INSERT INTO @portal_mode VALUES (?) ON CONFLICT (mode) DO NOTHING', mode);
+      if (!await get("SELECT id FROM @portal_migrations WHERE id = 'accounts-v1'")) {
+        await run(`INSERT INTO @accounts (id,business_id,email,password_hash,role)
+          SELECT 'legacy:' || business_id,business_id,email,password_hash,'member' FROM @users WHERE 1=1 ON CONFLICT (id) DO NOTHING`);
+        await run(`INSERT INTO @account_sessions (token_hash,account_id,expires_at)
+          SELECT token_hash,'legacy:' || business_id,expires_at FROM @sessions WHERE expires_at > ? ON CONFLICT (token_hash) DO NOTHING`, Date.now());
+        await run("INSERT INTO @portal_migrations VALUES ('accounts-v1')");
+      }
       for (const business of config.businesses) {
         const slot = business.id.toUpperCase();
         stage = `Inicialización del negocio ${slot}`;
         const placeholder = `pending:${business.id}`;
         const record = await get<{ waba_id: string; phone_id: string }>('SELECT waba_id, phone_id FROM @businesses WHERE id = ?', business.id);
         if (!record) {
-          await run('INSERT INTO @businesses VALUES (?, ?, ?)', business.id, business.wabaId || placeholder, business.phoneId || placeholder);
+          await run('INSERT INTO @businesses (id,waba_id,phone_id,name,display_phone) VALUES (?,?,?,?,?)',
+            business.id, business.wabaId || placeholder, business.phoneId || placeholder, business.name, business.displayPhone);
         } else if (business.phoneId && record.phone_id === placeholder) {
           await run('UPDATE @businesses SET waba_id = ?, phone_id = ? WHERE id = ?', business.wabaId, business.phoneId, business.id);
         } else if (business.phoneId && (record.waba_id !== business.wabaId || record.phone_id !== business.phoneId)) {
           throw new PortalSetupError(`Los identificadores de WhatsApp del negocio ${slot} no coinciden con los guardados.`);
         }
-        const user = await get<{ email: string; password_hash: string }>('SELECT email, password_hash FROM @users WHERE business_id = ?', business.id);
+        await run('UPDATE @businesses SET name = ?, display_phone = ? WHERE id = ?', business.name, business.displayPhone, business.id);
+        const accountId = `legacy:${business.id}`;
+        const user = await get<{ email: string; password_hash: string }>('SELECT email, password_hash FROM @accounts WHERE id = ?', accountId);
         if (postgres && user && user.email !== business.email) {
           throw new PortalSetupError(`BUSINESS_${slot}_EMAIL no coincide con la cuenta que ya existe en esta base.`);
         }
         if (!user || (!postgres && (user.email !== business.email || !verifyPassword(business.password, user.password_hash)))) {
-          await run('INSERT INTO @users VALUES (?, ?, ?) ON CONFLICT(business_id) DO UPDATE SET email=excluded.email, password_hash=excluded.password_hash',
-            business.id, business.email, passwordHash(business.password));
-          await run('DELETE FROM @sessions WHERE business_id = ?', business.id);
+          await run(`INSERT INTO @accounts (id,business_id,email,password_hash,role) VALUES (?,?,?,?,'member')
+            ON CONFLICT(id) DO UPDATE SET email=excluded.email, password_hash=excluded.password_hash`,
+          accountId, business.id, business.email, passwordHash(business.password));
+          await run('DELETE FROM @account_sessions WHERE account_id = ?', accountId);
         }
         await run('INSERT INTO @knowledge VALUES (?, ?, 1) ON CONFLICT (business_id) DO NOTHING', business.id, JSON.stringify(blankKnowledge()));
       }
@@ -117,9 +123,13 @@ export async function openStore(config: PortalConfig) {
   }
 
   const { get, run, transaction } = db;
-  const dummyHash = passwordHash(randomToken());
   return {
     ...db,
+    accounts: accountStore(db, JSON.stringify(blankKnowledge())),
+    business(businessId: string) {
+      return get<{ id: string; name: string; displayPhone: string }>(
+        `SELECT id, COALESCE(NULLIF(name, ''), id) AS name, display_phone AS "displayPhone" FROM @businesses WHERE id = ?`, businessId);
+    },
     async recordLoginAttempt(key: string) {
       const now = Date.now();
       const hash = tokenHash(key);
@@ -129,27 +139,6 @@ export async function openStore(config: PortalConfig) {
           ON CONFLICT (key_hash) DO UPDATE SET attempts = rate.attempts + 1 RETURNING attempts`, hash, now + 5 * 60_000);
         return (row?.attempts ?? 31) <= 30;
       });
-    },
-    async authenticate(email: string, password: string) {
-      const user = await get<{ business_id: string; password_hash: string }>('SELECT business_id, password_hash FROM @users WHERE email = ?', email);
-      const valid = verifyPassword(password, user?.password_hash ?? dummyHash);
-      return valid && user ? user.business_id : null;
-    },
-    async startSession(businessId: string, previousToken: string) {
-      const token = randomToken();
-      const now = Date.now();
-      await transaction(async tx => {
-        await tx.run('DELETE FROM @sessions WHERE expires_at <= ? OR token_hash = ?', now, tokenHash(previousToken));
-        await tx.run('INSERT INTO @sessions VALUES (?, ?, ?)', tokenHash(token), businessId, now + sessionLength);
-      });
-      return token;
-    },
-    async session(token: string) {
-      if (!token) return undefined;
-      return (await get<{ business_id: string }>('SELECT business_id FROM @sessions WHERE token_hash = ? AND expires_at > ?', tokenHash(token), Date.now()))?.business_id;
-    },
-    endSession(token: string) {
-      return run('DELETE FROM @sessions WHERE token_hash = ?', tokenHash(token));
     },
     async readKnowledge(businessId: string, accountName: string): Promise<Knowledge> {
       const row = await get<{ content: string; version: number }>('SELECT content, version FROM @knowledge WHERE business_id = ?', businessId);

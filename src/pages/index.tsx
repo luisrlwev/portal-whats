@@ -1,10 +1,11 @@
 import Head from 'next/head';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { Session } from '../types.ts';
+import type { PortalSession, Session } from '../types.ts';
 import { ApiError, errorMessage, request, wasAborted } from '../client/api.ts';
 import { Inbox } from '../components/Inbox.tsx';
 import { KnowledgeEditor } from '../components/KnowledgeEditor.tsx';
+import { Administration } from '../components/Administration.tsx';
 
 function Brand() {
   return <div className="brand"><span className="brand-mark" aria-hidden="true">…</span> Portal WhatsApp</div>;
@@ -15,7 +16,7 @@ const demoAccounts = [
   { name: 'Taller Horizonte', email: 'taller@piloto.example', password: 'Taller-Piloto-2026!' },
 ];
 
-function Login({ demo, notice, onAttempt, onLogin }: { demo: boolean; notice: string; onAttempt: () => void; onLogin: (session: Session) => void }) {
+function Login({ demo, notice, onAttempt, onLogin }: { demo: boolean; notice: string; onAttempt: () => void; onLogin: (session: PortalSession) => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [interactive, setInteractive] = useState(false);
@@ -27,7 +28,7 @@ function Login({ demo, notice, onAttempt, onLogin }: { demo: boolean; notice: st
     setBusy(true);
     try {
       await request('/login', 'POST', { email, password });
-      onLogin(await request<Session>('/session'));
+      onLogin(await request<PortalSession>('/session'));
     } catch (failure) {
       setError(errorMessage(failure));
     } finally {
@@ -111,7 +112,7 @@ function Workspace({ session, onEnd }: { session: Session; onEnd: (message: stri
 
 export default function Home() {
   const [demo, setDemo] = useState(false);
-  const [session, setSession] = useState<Session | null>(null);
+  const [session, setSession] = useState<PortalSession | null>(null);
   const [notice, setNotice] = useState('');
   const initialSession = useRef<AbortController | null>(null);
 
@@ -124,7 +125,7 @@ export default function Home() {
     request<{ demo: boolean }>('/mode', 'GET', undefined, signal(mode)).then(value => {
       if (!mode.signal.aborted) setDemo(value.demo);
     }).catch(() => { /* Demo entry is optional, even if the API is offline. */ });
-    request<Session>('/session', 'GET', undefined, signal(sessionCheck)).then(value => {
+    request<PortalSession>('/session', 'GET', undefined, signal(sessionCheck)).then(value => {
       if (!sessionCheck.signal.aborted) setSession(value);
     }).catch(error => {
       if (!sessionCheck.signal.aborted && !wasAborted(error) && !(error instanceof ApiError && error.status === 401)) {
@@ -135,7 +136,8 @@ export default function Home() {
   }, []);
 
   return <><Head><title>Portal WhatsApp</title><meta name="viewport" content="width=device-width, initial-scale=1" /></Head>
-    {session ? <Workspace key={session.email} session={session} onEnd={endSession} /> :
+    {session ? ('role' in session ? <Administration key={session.email} session={session} onEnd={endSession} /> :
+      <Workspace key={session.email} session={session} onEnd={endSession} />) :
       <Login demo={demo} notice={notice} onAttempt={() => { initialSession.current?.abort(); setNotice(''); }} onLogin={setSession} />}
   </>;
 }

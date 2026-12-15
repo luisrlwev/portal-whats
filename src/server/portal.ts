@@ -5,6 +5,7 @@ import { dirname } from 'node:path';
 import { knowledgeBusinessNameLimit, knowledgeFields } from '../types.ts';
 import { objectFields } from './types.ts';
 import type { PortalConfig } from './types.ts';
+import { AccountError, normalizeEmail, sessionLength } from './accounts.ts';
 import { blankKnowledge, openStore } from './store.ts';
 import { createWhatsApp, HttpError, matchesSecret, validSignature } from './whatsapp.ts';
 
@@ -84,7 +85,7 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
   const store = await openStore(config);
   if (config.demo) await seedDemo(store);
   const whatsapp = createWhatsApp(store, config, fetcher);
-  const businesses = new Map(config.businesses.map(business => [business.id, business]));
+  const connections = new Map(config.businesses.map(business => [business.id, business]));
   async function rateLimit(req: IncomingMessage) {
     const forwarded = process.env.VERCEL === '1' ? req.headers['x-vercel-forwarded-for'] : undefined;
     const candidate = typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '';
@@ -130,25 +131,63 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
       if (method === 'POST' && pathname === '/api/login') {
         await rateLimit(req);
         const input = objectFields(parseJson(await rawBody(req, 4000)));
-        const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
+        const email = normalizeEmail(input.email);
         const password = typeof input.password === 'string' ? input.password : '';
-        const businessId = email.length <= 254 && password.length <= 256 && await store.authenticate(email, password);
-        if (!businessId) throw new HttpError(401, 'Correo o contraseña incorrectos.');
-        setCookie(res, await store.startSession(businessId, token), 8 * 60 * 60);
+        const account = email && password.length <= 256 && await store.accounts.authenticate(email, password);
+        if (!account) throw new HttpError(401, 'Correo o contraseña incorrectos.');
+        setCookie(res, await store.accounts.startSession(account.id, token), sessionLength / 1000);
         return json(res, { ok: true });
       }
       if (method === 'POST' && pathname === '/api/logout') {
-        await store.endSession(token);
+        await store.accounts.endSession(token);
         setCookie(res, '', 0);
         return json(res, { ok: true });
       }
+      if (method === 'POST' && pathname === '/api/invitations/accept') {
+        await rateLimit(req);
+        const input = objectFields(parseJson(await rawBody(req, 4000)));
+        const { token: invitation, password } = input;
+        if (typeof invitation !== 'string' || !/^[a-f0-9]{64}$/.test(invitation)) throw new HttpError(404, 'La invitación es inválida, ya se usó o venció.');
+        if (typeof password !== 'string' || password.length < 16 || password.length > 256) throw new HttpError(400, 'Usa una contraseña de entre 16 y 256 caracteres.');
+        if (!await store.accounts.activate(invitation, password)) throw new HttpError(404, 'La invitación es inválida, ya se usó o venció.');
+        return json(res, { ok: true });
+      }
 
-      const businessId = await store.session(token);
-      const business = businessId ? businesses.get(businessId) : undefined;
+      const account = await store.accounts.session(token);
+      if (!account) throw new HttpError(401, 'Inicia sesión para continuar.');
+
+      if (pathname.startsWith('/api/admin/')) {
+        if (account.role !== 'superadmin') throw new HttpError(403, 'Solo el superadministrador tiene acceso.');
+        if (pathname === '/api/admin/businesses' && method === 'GET') return json(res, await store.accounts.listBusinesses());
+        if (method === 'POST' && (pathname === '/api/admin/businesses' || pathname === '/api/admin/invitations')) {
+          const input = objectFields(parseJson(await rawBody(req, 4000)));
+          const email = normalizeEmail(input.email);
+          if (!email) throw new HttpError(400, 'Ingresa un correo válido.');
+          let invitation;
+          if (pathname === '/api/admin/businesses') {
+            const name = typeof input.name === 'string' ? input.name.trim() : '';
+            if (!name || name.length > knowledgeBusinessNameLimit || name.includes('\0')) throw new HttpError(400, 'Ingresa un nombre de negocio válido.');
+            invitation = await store.accounts.createBusiness(name, email);
+          } else {
+            const { businessId } = input;
+            if (typeof businessId !== 'string' || !businessId || businessId.length > 64 || businessId.includes('\0')) throw new HttpError(400, 'Selecciona un negocio.');
+            invitation = await store.accounts.inviteMember(businessId, email);
+          }
+          return json(res, { url: `${config.origin}/invitacion#${invitation.token}`, expiresAt: invitation.expiresAt }, 201);
+        }
+        throw new HttpError(404, 'Ruta no encontrada.');
+      }
+
+      if (account.role === 'superadmin') {
+        if (method === 'GET' && pathname === '/api/session') return json(res, { role: 'superadmin', email: account.email });
+        throw new HttpError(403, 'Esta ruta requiere una cuenta de negocio.');
+      }
+      const business = await store.business(account.business_id);
       if (!business) throw new HttpError(401, 'Inicia sesión para continuar.');
+      const connection = connections.get(business.id);
       if (method === 'GET' && pathname === '/api/session') {
-        const { name, email, displayPhone } = business;
-        return json(res, { name, email, displayPhone, demo: config.demo, connected: config.demo || Boolean(business.token && config.meta) });
+        const { name, displayPhone } = business;
+        return json(res, { name, email: account.email, displayPhone, demo: config.demo, connected: Boolean(connection && (config.demo || (connection.token && config.meta))) });
       }
       if (method === 'GET' && pathname === '/api/conversations') {
         return json(res, await whatsapp.inbox(business.id, url.searchParams.get('before'), url.searchParams.get('pending') === '1'));
@@ -157,7 +196,7 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
       if (conversation) {
         const [, id, action] = conversation;
         if (method === 'GET' && !action) return json(res, await whatsapp.thread(business.id, id, url.searchParams.get('before')));
-        if (method === 'POST' && action === '/messages') return json(res, await whatsapp.send(business, id, parseJson(await rawBody(req))));
+        if (method === 'POST' && action === '/messages') return json(res, await whatsapp.send(connection ?? { id: business.id, phoneId: '' }, id, parseJson(await rawBody(req))));
         if (method === 'POST' && action === '/simulate' && config.demo) {
           await whatsapp.simulate(business.id, id, objectFields(parseJson(await rawBody(req))).body);
           return json(res, { ok: true });
@@ -175,7 +214,7 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
       }
       throw new HttpError(404, 'Ruta no encontrada.');
     } catch (error) {
-      if (error instanceof HttpError) return json(res, { error: error.message }, error.status);
+      if (error instanceof HttpError || error instanceof AccountError) return json(res, { error: error.message }, error.status);
       console.error('Error del portal:', error instanceof Error ? error.name : 'Desconocido');
       return json(res, { error: 'El portal no pudo completar la solicitud.' }, 500);
     }

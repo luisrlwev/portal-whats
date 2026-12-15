@@ -186,7 +186,7 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
     return { conversations: conversations.slice(0, 30), humanPending, next: conversations.length > 30 ? conversations[29].id : null };
   }
 
-  async function send(business: Business, id: string, input: unknown): Promise<ReplyResult> {
+  async function send(business: Pick<Business, 'id' | 'token' | 'phoneId'>, id: string, input: unknown): Promise<ReplyResult> {
     const payload = objectFields(input);
     const { requestId } = payload;
     const body = typeof payload.body === 'string' ? payload.body.trim() : '';

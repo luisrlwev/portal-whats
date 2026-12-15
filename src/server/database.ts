@@ -9,7 +9,7 @@ export interface Queries {
   exec(sql: string): Promise<void>;
 }
 
-interface Database extends Queries {
+export interface Database extends Queries {
   transaction<T>(work: (tx: Queries) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
