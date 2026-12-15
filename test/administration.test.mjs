@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { passwordHash, tokenHash } from '../src/server/accounts.ts';
+import { loadConfig } from '../src/server/config.ts';
 import { openDatabase } from '../src/server/database.ts';
 import { createPortal } from '../src/server/portal.ts';
 import { blankKnowledge, openStore } from '../src/server/store.ts';
@@ -16,8 +17,8 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
   const database = process.env.PORTAL_ADMIN_TEST_DATABASE_URL ? { kind: 'postgres', url: process.env.PORTAL_ADMIN_TEST_DATABASE_URL } : { kind: 'sqlite', path };
   const origin = 'https://portal.example';
   const config = { origin, port: 8787, demo: false, database, businesses: [
-    { id: 'a', name: 'Negocio original A', email: 'a@example.com', password: 'fixture-original-A', displayPhone: '', wabaId: '', phoneId: '' },
-    { id: 'b', name: 'Negocio original B', email: 'b@example.com', password: 'fixture-original-B', displayPhone: '', wabaId: '', phoneId: '' },
+    { id: 'a', name: 'Negocio original A', email: 'a@example.com', password: 'fixture-original-A', displayPhone: '+1 202 555 0101', wabaId: '', phoneId: '' },
+    { id: 'b', name: 'Negocio original B', email: 'b@example.com', password: 'fixture-original-B', displayPhone: '+1 202 555 0102', wabaId: '', phoneId: '' },
   ] };
   let portal;
   let server;
@@ -62,7 +63,11 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
     await assert.rejects(setup.accounts.bootstrapAdmin(adminEmail, newBusinessEmail), /Repite el comando sin/);
   }
   finally { await setup.close(); }
-  portal = await createPortal({ ...config, businesses: database.kind === 'postgres' ? config.businesses : [] });
+  const runtimeConfig = loadConfig({ env: {
+    PORTAL_ORIGIN: origin,
+    ...(database.kind === 'postgres' ? { DATABASE_URL: database.url } : { PORTAL_DB_PATH: database.path }),
+  } });
+  portal = await createPortal(runtimeConfig);
   server = createServer(portal.handle);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -84,6 +89,9 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
   for (const business of config.businesses) {
     const email = business === movedBusiness ? newBusinessEmail : business.email;
     const { cookie } = await request('/login', { method: 'POST', body: { email, password: business.password } });
+    const { data: session } = await request('/session', { cookie });
+    assert.equal(session.name, business.name);
+    assert.equal(session.displayPhone, business.displayPhone);
     assert.equal((await request('/knowledge', { cookie })).data.content.services, `Guía ${business.id}`);
     assert.equal((await request('/conversations', { cookie })).data.conversations.length, business === movedBusiness ? 1 : 0);
     await request('/admin/businesses', { cookie, status: 403 });

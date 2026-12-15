@@ -7,16 +7,18 @@ import { loadConfig } from '../src/server/config.ts';
 import { createPortal } from '../src/server/portal.ts';
 import { startupDiagnostic } from '../src/server/startup-error.ts';
 
-test('el diagnóstico de arranque identifica el campo o código sin registrar credenciales', () => {
+test('producción arranca sin variables por negocio y el diagnóstico protege las credenciales', () => {
   const stage = 'Inicio del servicio de acceso';
   const env = {
     VERCEL: '1', PORTAL_ORIGIN: 'https://portal.example',
     DATABASE_URL_POOLED: 'postgres://fixture:private-value@db.example/postgres',
-    BUSINESS_A_NAME: 'Negocio A', BUSINESS_A_EMAIL: 'a@piloto.example', BUSINESS_A_PASSWORD: 'demo-pass-A-123456', BUSINESS_B_EMAIL: 'b@piloto.example',
   };
-  assert.throws(() => loadConfig({ env }), error => startupDiagnostic(error, stage) === `${stage}. Falta BUSINESS_B_NAME.`);
-  assert.throws(() => loadConfig({ env: { ...env, BUSINESS_A_PASSWORD: 'short-secret' } }), error =>
-    startupDiagnostic(error, stage) === `${stage}. BUSINESS_A_PASSWORD debe tener entre 16 y 256 caracteres.`);
+  const config = loadConfig({ env });
+  assert.deepEqual(config.businesses, []);
+  assert.equal(new URL(config.database.url).searchParams.get('sslmode'), 'verify-full');
+  assert.deepEqual(loadConfig({ env: { ...env, BUSINESS_A_EMAIL: 'anterior@example.com', BUSINESS_B_ACCESS_TOKEN: 'legacy-fixture' } }), config);
+  assert.throws(() => loadConfig({ env: { ...env, PORTAL_ORIGIN: '' } }), error => startupDiagnostic(error, stage) === `${stage}. Falta PORTAL_ORIGIN.`);
+  assert.equal(loadConfig({ demo: true, env: {} }).businesses.length, 2);
 
   const driverError = new Error(`Cannot connect to ${env.DATABASE_URL_POOLED}`);
   assert.equal(startupDiagnostic(driverError, 'Conexión a PostgreSQL'), 'Conexión a PostgreSQL. Error sin código.');
