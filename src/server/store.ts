@@ -6,6 +6,7 @@ import { knowledgeBusinessNameLimit } from '../types.ts';
 import type { Branding, Knowledge, KnowledgeContent } from '../types.ts';
 import type { PortalConfig } from './types.ts';
 import { whatsappConnections, whatsappConnectionSchema } from './whatsapp-connections.ts';
+import { assistantJobs, assistantSchema } from './assistant-jobs.ts';
 
 export const blankKnowledge = (): KnowledgeContent => ({ businessName: '', services: '', terms: '', quoting: '', tone: '', humanSupport: '', faqs: [] });
 
@@ -46,7 +47,7 @@ const schema = `
     CREATE TABLE IF NOT EXISTS @messages (
       business_id TEXT NOT NULL, id TEXT NOT NULL, conversation_id TEXT NOT NULL,
       provider_id TEXT, request_id TEXT, direction TEXT NOT NULL, kind TEXT NOT NULL, body TEXT,
-      status TEXT NOT NULL, occurred_at BIGINT NOT NULL,
+      status TEXT NOT NULL, occurred_at BIGINT NOT NULL, author TEXT NOT NULL DEFAULT 'human',
       PRIMARY KEY (business_id, id), UNIQUE (business_id, provider_id), UNIQUE(business_id, conversation_id, request_id),
       FOREIGN KEY (business_id, conversation_id) REFERENCES @conversations(business_id, id)
     );
@@ -66,6 +67,14 @@ export async function openStore(config: PortalConfig) {
       await exec(schema);
       await exec(accountSchema);
       await exec(whatsappConnectionSchema);
+      await exec(assistantSchema);
+      if (!await get("SELECT id FROM @portal_migrations WHERE id = 'message-author-v1'")) {
+        const columns = postgres
+          ? await all<{ name: string }>("SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'portal_whats' AND table_name = 'messages'")
+          : await all<{ name: string }>('PRAGMA table_info(messages)');
+        if (!columns.some(column => column.name === 'author')) await exec("ALTER TABLE @messages ADD COLUMN author TEXT NOT NULL DEFAULT 'human';");
+        await run("INSERT INTO @portal_migrations VALUES ('message-author-v1')");
+      }
       const businessColumns = postgres
         ? await all<{ name: string }>("SELECT column_name AS name FROM information_schema.columns WHERE table_schema='portal_whats' AND table_name='businesses'")
         : await all<{ name: string }>('PRAGMA table_info(businesses)');
@@ -141,6 +150,7 @@ export async function openStore(config: PortalConfig) {
     ...db,
     accounts: accountStore(db, JSON.stringify(blankKnowledge())),
     whatsappConnections: whatsappConnections(db),
+    assistantJobs: assistantJobs(db),
     business(businessId: string) {
       return get<{ id: string; name: string; displayPhone: string; suspended: boolean | number }>(`
         SELECT b.id, COALESCE(NULLIF(b.name, ''), b.id) AS name, b.display_phone AS "displayPhone", s.business_id IS NOT NULL AS suspended

@@ -6,6 +6,7 @@ import { objectFields } from './types.ts';
 import type { Business, ConversationRow, MessageRow, PortalConfig } from './types.ts';
 import { businessSuspendedMessage, findBusinessSuspension } from './accounts.ts';
 import { decryptToken, isMetaId } from './meta.ts';
+import type { AssistantJob } from './assistant-jobs.ts';
 
 const replyWindow = 24 * 60 * 60 * 1000;
 const confirmed = ['accepted', 'sent', 'delivered', 'read'];
@@ -44,7 +45,7 @@ const entries = (value: unknown): unknown[] => Array.isArray(value) ? value : []
 const shortText = (value: unknown, limit: number) => typeof value === 'string' ? value.replaceAll('\0', '').trim().slice(0, limit) : '';
 
 // Preserve the panel's text-reply window and explicit handoff behavior in manual mode.
-function wantsPerson(body: string) {
+export function wantsPerson(body: string) {
   const text = body.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim();
   return /^(?:humano|asesor|atencion humana|persona)[.!?\s]*$/i.test(text) ||
     /\b(?:hablar|contactar|comunicarme)\s+con\s+(?:una persona|alguien del equipo|(?:un |una )?(?:asesor(?:a)?|agente humano|humano))\b/i.test(text);
@@ -65,7 +66,7 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
   }
 
   async function resolveHandoff(query: Queries, message: MessageRow) {
-    if (!confirmed.includes(message.status)) return;
+    if (message.author === 'ai' || !confirmed.includes(message.status)) return;
     await query.run('UPDATE @conversations SET human_requested_at = NULL WHERE business_id = ? AND id = ? AND human_requested_at <= ?',
       message.business_id, message.conversation_id, message.occurred_at);
   }
@@ -136,15 +137,20 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
         contact_phone,contact_user_id,contact_username) VALUES (?,?,?,?,?,?,?,?,?,?)`,
       businessId, id, userId ?? phone, name, inboundAt, at, pendingAt, confirmedPhone, userId, username || null);
     }
+    const messageId = randomUUID();
     await query.run(`INSERT INTO @messages (business_id,id,conversation_id,provider_id,direction,kind,body,status,occurred_at)
-      VALUES (?,?,?,?,?,?,?,?,?)`, businessId, randomUUID(), id, providerId, direction, kind, body, inbound ? 'received' : 'sent', at);
+      VALUES (?,?,?,?,?,?,?,?,?)`, businessId, messageId, id, providerId, direction, kind, body, inbound ? 'received' : 'sent', at);
+    if (config.ai && inbound && body && !handoff && at >= (conversation?.last_inbound_at ?? 0)) {
+      await store.assistantJobs.enqueue(query, businessId, id, messageId, at);
+    }
     if (!inbound) await query.run(`UPDATE @conversations SET human_requested_at = NULL
       WHERE business_id = ? AND id = ? AND human_requested_at <= ?`, businessId, id, at + 999);
   }
 
   async function ingest(input: unknown) {
     const payload = objectFields(input);
-    if (payload.object !== 'whatsapp_business_account') return;
+    const affected = new Set<string>();
+    if (payload.object !== 'whatsapp_business_account') return affected;
     await transaction(async tx => {
       for (const item of entries(payload.entry)) {
         const entry = objectFields(item);
@@ -171,11 +177,14 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
             for (const event of entries(value.message_echoes)) await saveProviderMessage(tx, business.id, event, profiles, 'out');
             continue;
           }
-          for (const event of entries(value.messages)) await saveProviderMessage(tx, business.id, event, profiles);
+          const messages = entries(value.messages);
+          for (const event of messages) await saveProviderMessage(tx, business.id, event, profiles);
+          if (messages.length) affected.add(business.id);
           for (const event of entries(value.statuses)) await saveStatus(tx, business.id, event);
         }
       }
     });
+    return affected;
   }
 
   async function thread(businessId: string, id: string, before: string | null): Promise<ThreadPage> {
@@ -183,7 +192,7 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
     if (!conversation) throw new HttpError(404, 'Conversación no encontrada.');
     const cursor = before ? await findMessage(store, businessId, before) : undefined;
     if (before && cursor?.conversation_id !== id) throw new HttpError(404, 'Página no encontrada.');
-    const messages = await all<Message>(`SELECT id,direction,kind,body,status,occurred_at FROM @messages
+    const messages = await all<Message>(`SELECT id,direction,author,kind,body,status,occurred_at FROM @messages
       WHERE business_id = ? AND conversation_id = ? ${cursor ? 'AND (occurred_at,id) < (?,?)' : ''}
       ORDER BY occurred_at DESC, id DESC LIMIT 51`, businessId, id, ...(cursor ? [cursor.occurred_at, cursor.id] : []));
     return { conversation, canReply: Date.now() - conversation.last_inbound_at < replyWindow,
@@ -203,20 +212,22 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
     return { conversations: conversations.slice(0, 30), humanPending, next: conversations.length > 30 ? conversations[29].id : null };
   }
 
-  async function send(business: Pick<Business, 'id' | 'token' | 'phoneId'>, id: string, input: unknown): Promise<ReplyResult> {
+  async function send(business: Pick<Business, 'id' | 'token' | 'phoneId'>, id: string, input: unknown,
+    automatic?: { job: AssistantJob; handoff: boolean }): Promise<ReplyResult | null> {
     const payload = objectFields(input);
     const { requestId } = payload;
     const body = typeof payload.body === 'string' ? payload.body.trim() : '';
     if (!body || body.length > 4096 || body.includes('\0') || typeof requestId !== 'string' || !uuid.test(requestId)) {
       throw new HttpError(400, 'Escribe un mensaje de hasta 4,096 caracteres.');
     }
-    const { message, target, phoneId, token } = await transaction(async tx => {
+    const outgoing = await transaction(async tx => {
+      if (automatic && !await store.assistantJobs.current(tx, automatic.job)) return null;
       if (await findBusinessSuspension(tx, business.id)) throw new HttpError(403, businessSuspendedMessage);
       const conversation = await findConversation(tx, business.id, id);
       if (!conversation) throw new HttpError(404, 'Conversación no encontrada.');
       const existing = await tx.get<MessageRow>('SELECT * FROM @messages WHERE business_id=? AND conversation_id=? AND request_id=?', business.id, id, requestId);
       if (existing) {
-        if (existing.body !== body) throw new HttpError(409, 'Ese envío ya pertenece a otro texto.');
+        if (!automatic && existing.body !== body) throw new HttpError(409, 'Ese envío ya pertenece a otro texto.');
         return { message: existing };
       }
       const saved = config.meta?.signup && await store.whatsappConnections.readForSend(tx, business.id);
@@ -229,12 +240,15 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
       const now = Date.now();
       if (now - conversation.last_inbound_at >= replyWindow) throw new HttpError(409, 'La ventana de 24 horas cerró. Espera otro mensaje del contacto.');
       const messageId = randomUUID();
-      await tx.run(`INSERT INTO @messages (business_id,id,conversation_id,request_id,direction,kind,body,status,occurred_at)
-        VALUES (?,?,?,?,'out','text',?,'sending',?)`, business.id, messageId, id, requestId, body, now);
-      await tx.run('UPDATE @conversations SET last_message_at=? WHERE business_id=? AND id=?', Math.max(now, conversation.last_message_at), business.id, id);
+      await tx.run(`INSERT INTO @messages (business_id,id,conversation_id,request_id,direction,kind,body,status,occurred_at,author)
+        VALUES (?,?,?,?,'out','text',?,'sending',?,?)`, business.id, messageId, id, requestId, body, now, automatic ? 'ai' : 'human');
+      await tx.run(`UPDATE @conversations SET last_message_at = ?, human_requested_at = COALESCE(?, human_requested_at)
+        WHERE business_id = ? AND id = ?`, Math.max(now, conversation.last_message_at), automatic?.handoff ? now : null, business.id, id);
       const target = conversation.contact_user_id ? { recipient: conversation.contact_user_id } : { to: conversation.contact_phone };
       return { message: await requireMessage(tx, business.id, messageId), target, phoneId, token };
     });
+    if (!outgoing) return null;
+    const { message, target, phoneId, token } = outgoing;
     if (!target) return { id: message.id, status: visibleStatus(message) as SendStatus };
 
     let status: SendStatus = 'unknown';

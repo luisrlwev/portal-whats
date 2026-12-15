@@ -55,6 +55,12 @@ En una sola transacción, el comando cambia el correo de la cuenta del negocio y
 
 Puedes ejecutar la prueba contra PostgreSQL definiendo `PORTAL_TEST_DATABASE_URL` con una base de pruebas vacía y ejecutando `npm.cmd test`. La prueba crea sus dos cuentas de ejemplo, verifica la persistencia después de reiniciar el servidor y escribe datos de prueba en esa base.
 
+## Probar y activar la IA
+
+1. Crea una clave de API de OpenAI para la agencia. Guarda `OPENAI_API_KEY` como variable sensible en **Production** de Vercel y vuelve a desplegar. El modelo predeterminado es `gpt-6.1-terra`. `OPENAI_MODEL` permite elegir otro modelo compatible con Responses, Structured Outputs y el nivel de razonamiento `low`. [Guía inicial de OpenAI](https://developers.openai.com/api/docs/quickstart) · [Modelo predeterminado](https://developers.openai.com/api/docs/models/gpt-6.1-terra)
+2. El dueño guarda su **Base de conocimiento** y abre **Asistente de IA → Probar respuesta**. La prueba usa la guía guardada de su negocio y la respuesta se muestra dentro del portal.
+3. El dueño puede activar las respuestas automáticas por negocio. Con WhatsApp conectado, la IA contesta mensajes entrantes de texto y canaliza al equipo cuando se necesita atención humana. Si la IA falla, la conversación queda pendiente de atención en la bandeja. Cada negocio inicia en atención manual.
+
 ## Conectar un número que ya usa WhatsApp Business
 
 1. En la app de Meta de la agencia, agrega WhatsApp y crea una configuración de **Facebook Login for Business → WhatsApp Embedded Signup**. Autoriza `https://portal-whats.vercel.app` en **Allowed domains** y la página `https://portal-whats.vercel.app/conectar-whatsapp` en **Valid OAuth redirect URIs**. Prueba con una cuenta que tenga un rol en la app de Meta. Para dueños externos, completa la verificación de acceso como Tech Provider y solicita acceso avanzado a `whatsapp_business_management` y `whatsapp_business_messaging`. [Configurar Embedded Signup](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/implementation) · [Verificación de Tech Provider](https://developers.facebook.com/docs/development/release/tech-providers)

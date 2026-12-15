@@ -7,7 +7,7 @@ export type KnowledgeContent = Record<KnowledgeField, string> & { businessName: 
 export interface Knowledge { content: KnowledgeContent; version: number }
 
 export type BusinessRole = 'owner' | 'collaborator';
-export interface Session { name: string; email: string; displayPhone: string; demo: boolean; connected: boolean; businessRole: BusinessRole }
+export interface Session { name: string; email: string; displayPhone: string; demo: boolean; connected: boolean; businessRole: BusinessRole; assistantEnabled?: boolean }
 export interface AdminSession { role: 'superadmin'; email: string }
 export type PortalSession = Session | AdminSession;
 export interface AdminMember { id: string; email: string; active: boolean; suspended: boolean; businessRole: BusinessRole }
@@ -15,6 +15,8 @@ export interface AdminBusiness { id: string; name: string; suspended: boolean; m
 export interface Invitation { url: string; expiresAt: number }
 export interface SupportAccess extends Omit<Session, 'businessRole'> { id: string; expiresAt: number }
 export interface Branding { color: string | null; hasLogo: boolean; version: number }
+export interface AssistantSettings { available: boolean; enabled: boolean }
+export interface AssistantReply { reply: string; handoff: boolean }
 
 export interface Contact {
   id: string;
@@ -33,6 +35,7 @@ export type SendStatus = 'sending' | 'unknown' | 'accepted' | 'sent' | 'delivere
 export interface Message {
   id: string;
   direction: 'in' | 'out';
+  author: 'human' | 'ai';
   kind: string;
   body: string | null;
   status: SendStatus | 'received';

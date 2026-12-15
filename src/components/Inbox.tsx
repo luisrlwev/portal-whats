@@ -116,7 +116,7 @@ export function Inbox({ visible, demo, scope, report, clearError }: SharedProps)
             <span className="avatar" aria-hidden="true">{initials(name)}</span>
             <span className="summary"><span className="summary-head"><strong>{name}</strong><time>{dateLabel(row.last_message_at)}</time></span>
               <span className="preview">{row.preview || 'Conversación de WhatsApp'}</span>
-              {row.human_requested_at !== null && <span className="priority">Solicitó atención humana</span>}</span>
+              {row.human_requested_at !== null && <span className="priority">Requiere atención humana</span>}</span>
           </button>;
         }) : <p className="inbox-empty" role="status">Cargando conversaciones…</p>}
         {list && !list.conversations.length && <p className="inbox-empty">{pending ? 'No hay solicitudes de atención pendientes.' : 'Los mensajes de tu número de WhatsApp aparecerán aquí.'}</p>}
@@ -246,7 +246,7 @@ function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInb
       <div className="chat-person"><h2>{name}</h2><span>{contactLabel(conversation)}</span></div>
       {demo && <button className="secondary" type="button" onClick={() => { setDemoError(''); dialog.current?.showModal(); }}>Simular mensaje</button>}
     </header>
-    {conversation.human_requested_at !== null && <p className="handoff">Este contacto pidió hablar con una persona.</p>}
+    {conversation.human_requested_at !== null && <p className="handoff">Esta conversación requiere atención del equipo.</p>}
     <div className="messages" role="log" aria-label="Historial de la conversación" tabIndex={0} ref={pane}>
       {next && <button type="button" className="secondary more" disabled={paging || sending} onClick={() => void more()}>Ver anteriores</button>}
       <div id="message-list">{messages.map(message => <ChatMessage key={message.id} message={message} />)}</div>
@@ -275,6 +275,6 @@ function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInb
 function ChatMessage({ message }: { message: Message }) {
   return <div className={`message ${message.direction}`}>
     <p>{message.body || media[message.kind] || 'Mensaje sin texto'}</p>
-    <time dateTime={new Date(message.occurred_at).toISOString()}>{[fullDate.format(message.occurred_at), delivery[message.status]].filter(Boolean).join(' · ')}</time>
+    <time dateTime={new Date(message.occurred_at).toISOString()}>{[message.author === 'ai' ? 'IA' : '', fullDate.format(message.occurred_at), delivery[message.status]].filter(Boolean).join(' · ')}</time>
   </div>;
 }

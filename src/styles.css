@@ -133,6 +133,12 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .branding-upload p { color: var(--muted); }
 .branding-upload .business-logo { border: 1px solid var(--line); }
 .branding-actions { align-items: center; }
+.assistant-panel { max-width: 980px; margin-bottom: 1rem; }
+.assistant-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem; }
+.assistant-header p, .assistant-panel > p { color: var(--muted); }
+.assistant-preview { display: grid; gap: .65rem; }
+.assistant-result { border-radius: 10px; background: var(--paper); padding: .75rem; overflow-wrap: anywhere; }
+.assistant-result p { margin-top: .25rem; white-space: pre-wrap; }
 .faq-add { display: grid; gap: .8rem; margin-top: 1rem; }
 .faq-add .knowledge-footer { margin-top: 0; }
 .danger { color: #842d27; }

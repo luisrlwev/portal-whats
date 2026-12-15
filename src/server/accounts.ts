@@ -267,6 +267,7 @@ export function accountStore(db: Database, initialKnowledge: string) {
           return;
         }
         await tx.run('INSERT INTO @suspended_businesses (business_id) VALUES (?) ON CONFLICT (business_id) DO NOTHING', businessId);
+        await tx.run('DELETE FROM @assistant_jobs WHERE business_id = ?', businessId);
         await tx.run('DELETE FROM @account_sessions WHERE account_id IN (SELECT id FROM @accounts WHERE business_id = ?)', businessId);
         await tx.run('DELETE FROM @sessions WHERE business_id = ?', businessId);
       });

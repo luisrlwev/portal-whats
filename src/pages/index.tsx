@@ -8,6 +8,7 @@ import { Inbox } from '../components/Inbox.tsx';
 import { KnowledgeEditor } from '../components/KnowledgeEditor.tsx';
 import { Administration, TeamManagement } from '../components/Administration.tsx';
 import { BrandingSettings } from '../components/BrandingSettings.tsx';
+import { AssistantPanel } from '../components/AssistantPanel.tsx';
 
 function Brand() {
   return <div className="brand"><span className="brand-mark" aria-hidden="true">…</span> Portal WhatsApp</div>;
@@ -77,6 +78,7 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
   const [showKnowledge, setShowKnowledge] = useState(false);
   const [error, setError] = useState('');
   const [loggingOut, setLoggingOut] = useState(false);
+  const [assistantEnabled, setAssistantEnabled] = useState(session.assistantEnabled ?? false);
   const [branding, setBranding] = useState<Branding | null>(null);
   const [loadingBranding, setLoadingBranding] = useState(true);
   const [brandingReload, setBrandingReload] = useState(0);
@@ -154,11 +156,12 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
         <div><h1>{{ inbox: 'Conversaciones', knowledge: 'Base de conocimiento', team: 'Equipo', branding: 'Personalización' }[page]}</h1>
           {support ? <p>Estás consultando {session.name}. El acceso dura hasta 15 minutos.</p> :
             page === 'knowledge' && <p>{owner ? 'Consulta y actualiza la guía que usa tu equipo.' : 'Consulta la guía y agrega preguntas frecuentes.'}</p>}</div>
-        <div className="header-pills">{support ? <span className="pill demo">Soporte · Solo lectura</span> : <span className="pill manual">Atención manual</span>}{session.demo && <span className="pill demo">Demo local</span>}</div>
+        <div className="header-pills">{support ? <span className="pill demo">Soporte · Solo lectura</span> : <span className="pill manual">{assistantEnabled ? 'Atención con IA' : 'Atención manual'}</span>}{session.demo && <span className="pill demo">Demo local</span>}</div>
       </div>
       {error && <p className="error notice" role="alert">{error}</p>}
       {inbox && !session.connected && <p className="notice" role="status">WhatsApp está pendiente de conexión.</p>}
       <Inbox visible={inbox} demo={session.demo && !support} scope={scope} report={report} clearError={clearError} />
+      {page === 'knowledge' && owner && <AssistantPanel connected={session.connected && !session.demo} onEnabled={setAssistantEnabled} report={report} clearError={clearError} />}
       {showKnowledge && <KnowledgeEditor visible={page === 'knowledge'} scope={scope} mode={support ? 'read' : owner ? 'edit' : 'append'} report={report} clearError={clearError} />}
       {page === 'team' && owner && <TeamManagement onExpired={onEnd} />}
       {page === 'branding' && owner && (branding ? <BrandingSettings branding={branding} onSave={setBranding} report={report} clearError={clearError} /> :

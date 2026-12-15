@@ -25,6 +25,7 @@ export interface PortalConfig {
   businesses: Business[];
   demo: boolean;
   meta?: MetaConfig;
+  ai?: { apiKey: string; model: string };
 }
 
 export interface ConversationRow extends Contact {

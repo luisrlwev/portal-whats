@@ -1,4 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { waitUntil } from '@vercel/functions';
 import { loadConfig } from '../../server/config.ts';
 import { startupDiagnostic } from '../../server/startup-error.ts';
 import type { createPortal } from '../../server/portal.ts';
@@ -14,7 +15,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     portal ??= (async () => {
       const settings = loadConfig({ demo: process.env.PORTAL_DEMO === '1' });
       const { createPortal } = await import('../../server/portal.ts');
-      return createPortal(settings);
+      return createPortal(settings, { defer: process.env.VERCEL === '1' ? waitUntil : undefined });
     })();
     const opening = portal;
     try { active = await opening; }

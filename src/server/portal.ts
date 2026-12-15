@@ -8,8 +8,9 @@ import { objectFields } from './types.ts';
 import type { PortalConfig } from './types.ts';
 import { AccountError, businessSuspendedMessage, normalizeEmail, sessionLength } from './accounts.ts';
 import { blankKnowledge, openStore } from './store.ts';
-import { createWhatsApp, HttpError, matchesSecret, validSignature } from './whatsapp.ts';
+import { createWhatsApp, HttpError, matchesSecret, validSignature, wantsPerson } from './whatsapp.ts';
 import { createMetaClient, decryptToken, encryptToken, isMetaId } from './meta.ts';
+import { assistantHandoff, createAssistant } from './assistant.ts';
 
 const cookieName = 'portal_whats_session';
 const maxWebhookBytes = 2 * 1024 * 1024;
@@ -115,12 +116,13 @@ async function seedDemo(store: Awaited<ReturnType<typeof openStore>>) {
   ]);
 }
 
-export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?: typeof fetch } = {}) {
+export async function createPortal(config: PortalConfig, { fetcher, defer }: { fetcher?: typeof fetch; defer?: (work: Promise<void>) => void } = {}) {
   if (config.database.kind === 'sqlite' && config.database.path !== ':memory:') mkdirSync(dirname(config.database.path), { recursive: true });
   const store = await openStore(config);
   if (config.demo) await seedDemo(store);
   const whatsapp = createWhatsApp(store, config, fetcher);
   const connections = new Map(config.businesses.map(business => [business.id, business]));
+  const assistant = config.ai ? createAssistant(config.ai, fetcher) : undefined;
   const signup = config.meta?.signup;
   const meta = config.meta && signup ? createMetaClient({ ...config.meta, signup }, fetcher) : undefined;
   async function rateLimit(req: IncomingMessage) {
@@ -134,6 +136,41 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
 
   function setCookie(res: ServerResponse, token: string, maxAge: number) {
     res.setHeader('set-cookie', `${cookieName}=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Strict${config.demo ? '' : '; Secure'}`);
+  }
+
+  async function runAssistant(businessId: string) {
+    if (!assistant) return;
+    const business = await store.business(businessId);
+    if (!business || business.suspended || !await store.assistantJobs.enabled(businessId)) return;
+    const pending = await store.assistantJobs.pending(businessId);
+    if (!pending.length) return;
+    const guide = await store.readKnowledge(businessId, business.name);
+    async function respond(conversationId: string) {
+      const job = await store.assistantJobs.claim(businessId, conversationId);
+      if (!job || !assistant) return;
+      try {
+        const input = await store.assistantJobs.input(job);
+        if (!input) return;
+        const result = await assistant(guide.content, input.question, input.context);
+        const sent = await whatsapp.send(connections.get(businessId) ?? { id: businessId, phoneId: '' }, conversationId,
+          { requestId: job.messageId, body: result.reply }, { job, handoff: result.handoff });
+        if (sent?.status === 'failed') await store.assistantJobs.handoff(job);
+      } catch {
+        await store.assistantJobs.handoff(job);
+      } finally { await store.assistantJobs.finish(job); }
+    }
+    for (let index = 0; index < pending.length; index += 3) {
+      await Promise.allSettled(pending.slice(index, index + 3).map(item => respond(item.conversationId)));
+    }
+  }
+
+  async function scheduleAssistant(businesses: Iterable<string>) {
+    if (!assistant) return;
+    const work = Promise.allSettled(Array.from(businesses, id => runAssistant(id))).then(results => {
+      if (results.some(result => result.status === 'rejected')) console.error('No se pudo procesar una respuesta automática.');
+    });
+    if (defer) defer(work);
+    else await work;
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
@@ -153,7 +190,8 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
         if (method === 'POST') {
           const body = await rawBody(req, maxWebhookBytes);
           if (!validSignature(body, req.headers['x-hub-signature-256'], config.meta.appSecret)) throw new HttpError(403, 'Firma inválida.');
-          await whatsapp.ingest(parseJson(body));
+          const affected = await whatsapp.ingest(parseJson(body));
+          await scheduleAssistant(affected);
           return json(res, { ok: true });
         }
         throw new HttpError(405, 'Método no permitido.');
@@ -275,7 +313,8 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
       const connection = connections.get(business.id);
       if (method === 'GET' && pathname === '/api/session') {
         const { name, displayPhone } = business;
-        return json(res, { name, email: account.email, displayPhone, demo: config.demo, connected: await isConnected(business.id), businessRole: account.role === 'member' && account.owner ? 'owner' : 'collaborator' });
+        return json(res, { name, email: account.email, displayPhone, demo: config.demo, connected: await isConnected(business.id), businessRole: account.role === 'member' && account.owner ? 'owner' : 'collaborator',
+          ...(assistant && { assistantEnabled: await store.assistantJobs.enabled(business.id) }) });
       }
       if (pathname.startsWith('/api/whatsapp/connection')) {
         if (account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede conectar WhatsApp.');
@@ -331,6 +370,7 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
         }
       }
       if (method === 'GET' && pathname === '/api/conversations') {
+        if (account.role === 'member') await scheduleAssistant([business.id]);
         return json(res, await whatsapp.inbox(business.id, url.searchParams.get('before'), url.searchParams.get('pending') === '1'));
       }
       const conversation = pathname.match(/^\/api\/conversations\/([a-f0-9-]{36})(\/messages|\/simulate)?$/);
@@ -343,8 +383,29 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
         if (method === 'POST' && action === '/messages') return json(res, await whatsapp.send(connection ?? { id: business.id, phoneId: '' }, id, parseJson(await rawBody(req))));
         if (method === 'POST' && action === '/simulate' && config.demo) {
           await whatsapp.simulate(business.id, id, objectFields(parseJson(await rawBody(req))).body);
+          await scheduleAssistant([business.id]);
           return json(res, { ok: true });
         }
+      }
+      if (pathname === '/api/knowledge/assistant' || pathname === '/api/knowledge/assistant/preview') {
+        if (account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede configurar y probar la IA.');
+        if (method === 'GET' && pathname === '/api/knowledge/assistant') return json(res, { available: Boolean(assistant), enabled: Boolean(assistant && await store.assistantJobs.enabled(business.id)) });
+        if (method === 'PUT' && pathname === '/api/knowledge/assistant') {
+          const { enabled } = objectFields(parseJson(await rawBody(req, 4000)));
+          if (typeof enabled !== 'boolean') throw new HttpError(400, 'Selecciona el modo de atención.');
+          if (enabled && !assistant) throw new HttpError(503, 'La agencia aún tiene que configurar OpenAI.');
+          await store.assistantJobs.setEnabled(business.id, account.id, enabled);
+          return json(res, { available: Boolean(assistant), enabled });
+        }
+        if (method === 'POST' && pathname === '/api/knowledge/assistant/preview') {
+          if (!assistant) throw new HttpError(503, 'La agencia aún tiene que configurar OpenAI.');
+          const { question } = objectFields(parseJson(await rawBody(req, 12_000)));
+          const text = field(question, 1500, true);
+          if (!await store.recordLoginAttempt(`assistant-preview:${account.id}`)) throw new HttpError(429, 'Espera unos minutos antes de hacer otra prueba.');
+          const guide = await store.readKnowledge(business.id, business.name);
+          return json(res, wantsPerson(text) ? assistantHandoff : await assistant(guide.content, text));
+        }
+        throw new HttpError(405, 'Método no permitido.');
       }
       if (pathname === '/api/knowledge/faqs' && method === 'POST') {
         const input = objectFields(parseJson(await rawBody(req, 6000)));

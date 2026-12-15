@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { createHmac, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import test from 'node:test';
+import { createPortal } from '../src/server/portal.ts';
+
+test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin duplicar respuestas', async t => {
+  const origin = 'https://portal.example';
+  const appSecret = 'webhook-de-prueba';
+  const password = 'contrasena-de-prueba-cliente';
+  const businesses = ['a', 'b'].map((id, index) => ({ id, name: `Negocio ${id}`, email: `${id}@example.com`, password,
+    displayPhone: `+1 555 000 000${index + 1}`, wabaId: `100${index}`, phoneId: `200${index}`, token: `meta-fixture-${id}` }));
+  const database = process.env.PORTAL_AI_TEST_DATABASE_URL
+    ? { kind: 'postgres', url: process.env.PORTAL_AI_TEST_DATABASE_URL } : { kind: 'sqlite', path: ':memory:' };
+  const config = { origin, database, businesses, demo: false, port: 8787,
+    meta: { graphVersion: 'v27.0', appSecret, verifyToken: 'verificacion-de-prueba' },
+    ai: { apiKey: 'openai-fixture', model: 'gpt-6.1-terra' } };
+  const modelInputs = [];
+  const sent = [];
+  const background = [];
+  let waitForManual;
+  let modelRunning;
+  const portal = await createPortal(config, { defer: work => background.push(work), async fetcher(url, options) {
+    const payload = JSON.parse(options.body);
+    if (url === 'https://api.openai.com/v1/responses') {
+      assert.equal(options.headers.authorization, 'Bearer openai-fixture');
+      assert.equal(payload.store, false);
+      assert.equal(payload.text.format.strict, true);
+      const input = JSON.parse(payload.input);
+      modelInputs.push(input);
+      if (input.question === 'Fallo del proveedor') return new Response(null, { status: 503 });
+      if (input.question === 'Atención compartida') { modelRunning(); await waitForManual; }
+      const handoff = input.question === 'Tema fuera de la guía';
+      const answer = JSON.stringify({ reply: input.guide.faqs[0].answer, handoff });
+      return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: answer }] }] });
+    }
+    sent.push({ url, payload });
+    return Response.json({ messages: [{ id: randomUUID() }] });
+  } });
+  const server = createServer(portal.handle);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}/api`;
+  async function drain() { while (background.length) await Promise.all(background.splice(0)); }
+  t.after(async () => { await drain(); server.close(); await once(server, 'close'); await portal.close(); });
+
+  async function request(path, { cookie, method = 'GET', body, status = 200, headers = {} } = {}) {
+    const response = await fetch(`${base}${path}`, { method, headers: { origin, ...headers, ...(cookie && { cookie }),
+      ...(body !== undefined && { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const data = await response.json();
+    assert.equal(response.status, status, JSON.stringify(data));
+    return { data, cookie: response.headers.get('set-cookie')?.split(';')[0] };
+  }
+  const post = (path, cookie, body, status = 200) => request(path, { cookie, method: 'POST', body, status });
+  const login = async (email, secret = password) => (await post('/login', null, { email, password: secret })).cookie;
+  const [a, b] = businesses;
+  const cookieA = await login(a.email);
+  const cookieB = await login(b.email);
+  const replies = { a: 'Abrimos de 9 a 5.', b: 'Abrimos de 10 a 6.' };
+  for (const [business, cookie] of [[a, cookieA], [b, cookieB]]) {
+    const { data: guide } = await request('/knowledge', { cookie });
+    guide.content.faqs = [{ question: '¿Cuál es su horario?', answer: replies[business.id] }];
+    await request('/knowledge', { cookie, method: 'PUT', body: guide });
+  }
+  const path = '/knowledge/assistant';
+  assert.deepEqual((await request(path, { cookie: cookieA })).data, { available: true, enabled: false });
+  const invite = await post('/team/invitations', cookieA, { email: 'equipo@example.com' }, 201);
+  await post('/invitations/accept', null, { token: new URL(invite.data.url).hash.slice(1), password });
+  const collaborator = await login('equipo@example.com');
+  await post(`${path}/preview`, collaborator, { question: '¿Cuál es su horario?' }, 403);
+  await request(path, { cookie: collaborator, method: 'PUT', body: { enabled: true }, status: 403 });
+  for (const [business, cookie] of [[a, cookieA], [b, cookieB]]) {
+    const preview = await post(`${path}/preview`, cookie, { question: '¿Cuál es su horario?' });
+    assert.deepEqual(preview.data, { reply: replies[business.id], handoff: false });
+  }
+  assert.equal(sent.length, 0);
+  await request(path, { cookie: cookieA, method: 'PUT', body: { enabled: true } });
+
+  function message(business, body, from) {
+    return { id: business.wabaId, changes: [{ field: 'messages', value: { metadata: { phone_number_id: business.phoneId },
+      messages: [{ id: randomUUID(), from, timestamp: Math.floor(Date.now() / 1000).toString(), type: 'text', text: { body } }],
+    } }] };
+  }
+  async function webhook(...entry) {
+    const body = { object: 'whatsapp_business_account', entry };
+    const signature = `sha256=${createHmac('sha256', appSecret).update(JSON.stringify(body)).digest('hex')}`;
+    await request('/whatsapp/webhook', { method: 'POST', body, headers: { 'x-hub-signature-256': signature } });
+  }
+  const entryA = message(a, '¿Cuál es su horario?', '12025550151');
+  const entryB = message(b, '¿Cuál es su horario?', '12025550151');
+  await webhook(entryA, entryB);
+  await drain();
+  await webhook(entryA, entryB);
+  await drain();
+  assert.equal(modelInputs.length, 3);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].url, /\/2000\/messages$/);
+  assert.equal(sent[0].payload.text.body, replies.a);
+
+  async function thread(phone) {
+    const { data: inbox } = await request('/conversations', { cookie: cookieA });
+    const conversation = inbox.conversations.find(item => item.contact_phone === phone);
+    return { conversation, chat: `/conversations/${conversation.id}` };
+  }
+  const answered = await thread('12025550151');
+  const { data: saved } = await request(answered.chat, { cookie: cookieA });
+  assert.deepEqual(saved.messages.filter(msg => msg.author === 'ai').map(msg => msg.body), [replies.a]);
+
+  await webhook(message(a, 'Tema fuera de la guía', '12025550152'), message(a, 'Fallo del proveedor', '12025550153'));
+  await drain();
+  assert.equal(sent.length, 2);
+  assert.match(sent[1].payload.text.body, /alguien del equipo/);
+  assert.ok((await thread('12025550152')).conversation.human_requested_at);
+  assert.ok((await thread('12025550153')).conversation.human_requested_at);
+
+  let completeModel;
+  waitForManual = new Promise(resolve => { completeModel = resolve; });
+  const modelStarted = new Promise(resolve => { modelRunning = resolve; });
+  await webhook(message(a, 'Atención compartida', '12025550154'));
+  try {
+    await Promise.race([modelStarted, new Promise((_, reject) => {
+      setTimeout(() => reject(new Error('La IA no inició la respuesta en segundo plano.')), 5000).unref();
+    })]);
+    const { chat } = await thread('12025550154');
+    await post(`${chat}/messages`, collaborator, { requestId: randomUUID(), body: 'Yo te atiendo.' });
+  } finally { completeModel(); }
+  await drain();
+  assert.deepEqual(sent.slice(2).map(item => item.payload.text.body), ['Yo te atiendo.']);
+
+  await request(path, { cookie: cookieA, method: 'PUT', body: { enabled: false } });
+  await webhook(message(a, '¿Abren?', '12025550155'));
+  await drain();
+  assert.equal(sent.length, 3);
+});

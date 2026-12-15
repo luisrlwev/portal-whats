@@ -8,8 +8,10 @@ const root = process.cwd();
 export function loadConfig({ demo = false, env = process.env } = {}): PortalConfig {
   const port = Number(env.PORT || 8787);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new PortalSetupError('PORT debe ser un puerto numérico válido.');
+  const apiKey = env.OPENAI_API_KEY?.trim();
+  const ai = apiKey ? { apiKey, model: env.OPENAI_MODEL?.trim() || 'gpt-6.1-terra' } : undefined;
   if (demo && env.VERCEL !== '1') return {
-    demo, port, origin: `http://127.0.0.1:${port}`,
+    demo, port, origin: `http://127.0.0.1:${port}`, ai,
     database: { kind: 'sqlite', path: join(tmpdir(), 'hpw-portal-whats-demo.sqlite') },
     businesses: [
       { id: 'a', name: 'Flor de Marea', email: 'flores@piloto.example', password: 'Flores-Piloto-2026!', displayPhone: '+1 202 555 0101', wabaId: '101', phoneId: '201' },
@@ -67,5 +69,5 @@ export function loadConfig({ demo = false, env = process.env } = {}): PortalConf
     if (verifyToken.length < 24 || tokenKey.length !== 32) throw new PortalSetupError('Revisa el token del webhook y la clave de cifrado de WhatsApp.');
     meta = { graphVersion, appSecret, verifyToken, signup: { appId, configurationId, tokenKey } };
   }
-  return { demo: false, port, origin, database, businesses: [], meta };
+  return { demo: false, port, origin, database, businesses: [], meta, ai };
 }
