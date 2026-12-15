@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { openDatabase } from './database.ts';
+import { PortalSetupError, startupDiagnostic } from './startup-error.ts';
 import type { Knowledge, KnowledgeContent } from '../types.ts';
 import type { PortalConfig } from './types.ts';
 
@@ -58,10 +59,14 @@ const schema = `
 `;
 
 export async function openStore(config: PortalConfig) {
-  const db = await openDatabase(config.database);
+  const db = await openDatabase(config.database).catch(error => {
+    throw new PortalSetupError(startupDiagnostic(error, 'No se pudo preparar el controlador de base de datos'));
+  });
   const postgres = config.database.kind === 'postgres';
+  let stage = postgres ? 'Conexión a PostgreSQL' : 'Apertura de SQLite';
   try {
     await db.transaction(async ({ get, all, run, exec }) => {
+      stage = 'Preparación del esquema portal_whats';
       if (postgres) await exec('CREATE SCHEMA IF NOT EXISTS portal_whats;');
       await exec(schema);
       if (!postgres) {
@@ -79,9 +84,11 @@ export async function openStore(config: PortalConfig) {
       `);
       const mode = config.demo ? 'demo' : 'live';
       const existing = await get<{ mode: string }>('SELECT mode FROM @portal_mode');
-      if (existing && existing.mode !== mode) throw new Error('Usa bases distintas para demo y operación real.');
+      if (existing && existing.mode !== mode) throw new PortalSetupError('Usa bases distintas para demo y operación real.');
       await run('INSERT INTO @portal_mode VALUES (?) ON CONFLICT (mode) DO NOTHING', mode);
       for (const business of config.businesses) {
+        const slot = business.id.toUpperCase();
+        stage = `Inicialización del negocio ${slot}`;
         const placeholder = `pending:${business.id}`;
         const record = await get<{ waba_id: string; phone_id: string }>('SELECT waba_id, phone_id FROM @businesses WHERE id = ?', business.id);
         if (!record) {
@@ -89,10 +96,12 @@ export async function openStore(config: PortalConfig) {
         } else if (business.phoneId && record.phone_id === placeholder) {
           await run('UPDATE @businesses SET waba_id = ?, phone_id = ? WHERE id = ?', business.wabaId, business.phoneId, business.id);
         } else if (business.phoneId && (record.waba_id !== business.wabaId || record.phone_id !== business.phoneId)) {
-          throw new Error('La base ya está vinculada a otros números de WhatsApp.');
+          throw new PortalSetupError(`Los identificadores de WhatsApp del negocio ${slot} no coinciden con los guardados.`);
         }
         const user = await get<{ email: string; password_hash: string }>('SELECT email, password_hash FROM @users WHERE business_id = ?', business.id);
-        if (postgres && user && user.email !== business.email) throw new Error('El correo configurado no coincide con la cuenta del negocio.');
+        if (postgres && user && user.email !== business.email) {
+          throw new PortalSetupError(`BUSINESS_${slot}_EMAIL no coincide con la cuenta que ya existe en esta base.`);
+        }
         if (!user || (!postgres && (user.email !== business.email || !verifyPassword(business.password, user.password_hash)))) {
           await run('INSERT INTO @users VALUES (?, ?, ?) ON CONFLICT(business_id) DO UPDATE SET email=excluded.email, password_hash=excluded.password_hash',
             business.id, business.email, passwordHash(business.password));
@@ -103,7 +112,7 @@ export async function openStore(config: PortalConfig) {
     });
   } catch (error) {
     await db.close().catch(() => undefined);
-    throw error;
+    throw new PortalSetupError(startupDiagnostic(error, stage));
   }
 
   const { get, run, transaction } = db;

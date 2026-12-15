@@ -3,7 +3,25 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
+import { loadConfig } from '../src/server/config.ts';
 import { createPortal } from '../src/server/portal.ts';
+import { startupDiagnostic } from '../src/server/startup-error.ts';
+
+test('el diagnóstico de arranque identifica el campo o código sin registrar credenciales', () => {
+  const stage = 'Inicio del servicio de acceso';
+  const env = {
+    VERCEL: '1', PORTAL_ORIGIN: 'https://portal.example',
+    DATABASE_URL_POOLED: 'postgres://fixture:private-value@db.example/postgres',
+    BUSINESS_A_NAME: 'Negocio A', BUSINESS_A_EMAIL: 'a@piloto.example', BUSINESS_A_PASSWORD: 'demo-pass-A-123456',
+  };
+  assert.throws(() => loadConfig({ env }), error => startupDiagnostic(error, stage) === `${stage}. Falta BUSINESS_B_NAME.`);
+  assert.throws(() => loadConfig({ env: { ...env, BUSINESS_A_PASSWORD: 'short-secret' } }), error =>
+    startupDiagnostic(error, stage) === `${stage}. BUSINESS_A_PASSWORD debe tener entre 16 y 256 caracteres.`);
+
+  const driverError = new Error(`Cannot connect to ${env.DATABASE_URL_POOLED}`);
+  assert.equal(startupDiagnostic(driverError, 'Conexión a PostgreSQL'), 'Conexión a PostgreSQL. Error sin código.');
+  assert.equal(startupDiagnostic(Object.assign(driverError, { code: '28P01' }), 'Conexión a PostgreSQL'), 'Conexión a PostgreSQL [28P01]');
+});
 
 test('dos negocios completan atención manual y mantienen separados la conexión, el historial y la guía', async t => {
   const origin = 'https://portal.example';

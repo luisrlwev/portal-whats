@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { loadConfig } from '../../server/config.ts';
+import { startupDiagnostic } from '../../server/startup-error.ts';
 import type { createPortal } from '../../server/portal.ts';
 
 export const config = { api: { bodyParser: false, externalResolver: true } };
@@ -19,8 +20,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     try { active = await opening; }
     catch (error) { if (portal === opening) portal = undefined; throw error; }
   } catch (error) {
-    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
-    console.error('Configuración del portal:', typeof code === 'string' ? code : error instanceof Error ? error.name : 'Error desconocido');
+    console.error('Configuración del portal:', startupDiagnostic(error, 'Inicio del servicio de acceso'));
     res.setHeader('cache-control', 'no-store');
     return res.status(503).json({ error: 'El servicio de acceso aún no está disponible. Revisa la configuración del portal y su base de datos.' });
   }
