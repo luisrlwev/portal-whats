@@ -41,6 +41,8 @@ El primer usuario de un negocio nuevo es su dueño. Las cuentas iniciales del pi
 
 El dueño administra a sus colaboradores en **Equipo**. El superadministrador también puede hacerlo en **Negocios y usuarios**. Un colaborador puede responder conversaciones y agregar preguntas frecuentes de su negocio. El dueño puede editar la guía completa. Cambiar el correo de un colaborador cierra sus sesiones y requiere que active su cuenta con una invitación al correo nuevo. Si la cuenta está suspendida, reactívala y genera su invitación.
 
+En **Personalización**, el dueño elige el color del portal y puede subir un logotipo PNG, JPG o WebP de hasta 2 MB. El equipo ve la identidad del negocio al entrar en su portal. El dueño puede quitar el logotipo o volver al color predeterminado.
+
 Usa **Abrir soporte** cuando necesites consultar las conversaciones o la base de conocimiento de un negocio. La vista es de solo lectura, dura hasta 15 minutos y registra el acceso con la identidad del superadministrador. Usa **Volver a administración** para terminar el acceso.
 
 Si el correo del primer superadministrador ya pertenece a una cuenta activa de un negocio, despliega primero esta revisión en Production. Luego ejecuta el comando con `--move-business-account-to` y un correo libre para el negocio.

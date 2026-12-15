@@ -14,6 +14,8 @@ export interface AdminMember { id: string; email: string; active: boolean; suspe
 export interface AdminBusiness { id: string; name: string; suspended: boolean; members: AdminMember[] }
 export interface Invitation { url: string; expiresAt: number }
 export interface SupportAccess extends Omit<Session, 'businessRole'> { id: string; expiresAt: number }
+export interface Branding { color: string | null; hasLogo: boolean; version: number }
+export const brandingLogoMaxBytes = 2 * 1024 * 1024;
 
 export interface Contact {
   id: string;

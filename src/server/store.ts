@@ -1,20 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import { openDatabase } from './database.ts';
-import { AccountError, accountSchema, accountStore, businessSuspendedMessage, findBusinessSuspension, passwordHash, tokenHash, verifyPassword } from './accounts.ts';
+import { AccountError, accountSchema, accountStore, businessSuspendedMessage, findBusinessSuspension, passwordHash, requireOwner, tokenHash, verifyPassword } from './accounts.ts';
 import { PortalSetupError, startupDiagnostic } from './startup-error.ts';
 import { knowledgeBusinessNameLimit } from '../types.ts';
-import type { Knowledge, KnowledgeContent } from '../types.ts';
+import type { Branding, Knowledge, KnowledgeContent } from '../types.ts';
 import type { PortalConfig } from './types.ts';
 
 export const blankKnowledge = (): KnowledgeContent => ({ businessName: '', services: '', terms: '', quoting: '', tone: '', humanSupport: '', faqs: [] });
 
 interface DemoThread { contact: string; name: string; texts: string[]; minutes?: number; pending?: boolean }
+type BrandingRow = Omit<Branding, 'hasLogo'> & { hasLogo: boolean | number };
 
 const schema = `
     CREATE TABLE IF NOT EXISTS @portal_mode (mode TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS @businesses (
       id TEXT PRIMARY KEY, waba_id TEXT NOT NULL, phone_id TEXT UNIQUE NOT NULL,
       name TEXT NOT NULL DEFAULT '', display_phone TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS @business_branding (
+      business_id TEXT PRIMARY KEY REFERENCES @businesses(id), color TEXT, logo TEXT, version INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS @users (
       business_id TEXT PRIMARY KEY REFERENCES @businesses(id), email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL
@@ -138,6 +142,27 @@ export async function openStore(config: PortalConfig) {
       return get<{ id: string; name: string; displayPhone: string; suspended: boolean | number }>(`
         SELECT b.id, COALESCE(NULLIF(b.name, ''), b.id) AS name, b.display_phone AS "displayPhone", s.business_id IS NOT NULL AS suspended
         FROM @businesses b LEFT JOIN @suspended_businesses s ON s.business_id = b.id WHERE b.id = ?`, businessId);
+    },
+    async readBranding(businessId: string): Promise<Branding> {
+      const row = await get<BrandingRow>(`SELECT color, logo IS NOT NULL AS "hasLogo", version
+        FROM @business_branding WHERE business_id = ?`, businessId);
+      return row ? { ...row, hasLogo: Boolean(row.hasLogo) } : { color: null, hasLogo: false, version: 0 };
+    },
+    async readLogo(businessId: string) {
+      return (await get<{ logo: string | null }>('SELECT logo FROM @business_branding WHERE business_id = ?', businessId))?.logo;
+    },
+    saveBranding(businessId: string, accountId: string, input: { color: string | null; logo?: string | null; version: number }): Promise<Branding | null> {
+      return transaction(async tx => {
+        await requireOwner(tx, { id: accountId, businessId });
+        const current = await tx.get<Pick<BrandingRow, 'hasLogo' | 'version'>>(`SELECT logo IS NOT NULL AS "hasLogo", version
+          FROM @business_branding WHERE business_id = ?`, businessId);
+        if ((current?.version ?? 0) !== input.version) return null;
+        const version = input.version + 1;
+        await tx.run(`INSERT INTO @business_branding AS saved (business_id, color, logo, version) VALUES (?, ?, ?, ?)
+          ON CONFLICT (business_id) DO UPDATE SET color = excluded.color, version = excluded.version,
+          logo = CASE WHEN ? = 1 THEN excluded.logo ELSE saved.logo END`, businessId, input.color, input.logo ?? null, version, input.logo === undefined ? 0 : 1);
+        return { color: input.color, hasLogo: Boolean(input.logo === undefined ? current?.hasLogo : input.logo), version };
+      });
     },
     async recordLoginAttempt(key: string) {
       const now = Date.now();

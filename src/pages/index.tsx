@@ -1,14 +1,22 @@
 import Head from 'next/head';
+import Image from 'next/image';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { PortalSession, Session, SupportAccess } from '../types.ts';
+import type { Branding, PortalSession, Session, SupportAccess } from '../types.ts';
 import { ApiError, errorMessage, request, wasAborted } from '../client/api.ts';
 import { Inbox } from '../components/Inbox.tsx';
 import { KnowledgeEditor } from '../components/KnowledgeEditor.tsx';
 import { Administration, TeamManagement } from '../components/Administration.tsx';
+import { BrandingSettings } from '../components/BrandingSettings.tsx';
 
 function Brand() {
   return <div className="brand"><span className="brand-mark" aria-hidden="true">…</span> Portal WhatsApp</div>;
+}
+
+function accentText(color: string) {
+  const parts = [1, 3, 5].map(index => Number.parseInt(color.slice(index, index + 2), 16) / 255);
+  const [r, g, b] = parts.map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+  return r * 0.2126 + g * 0.7152 + b * 0.0722 >= 0.179 ? '#000000' : '#ffffff';
 }
 
 const demoAccounts = [
@@ -65,10 +73,14 @@ function Login({ demo, notice, onAttempt, onLogin }: { demo: boolean; notice: st
 }
 
 function Workspace({ session, onEnd, onSupportEnd }: { session: Session | SupportAccess; onEnd: (message: string) => void; onSupportEnd: () => void }) {
-  const [page, setPage] = useState<'inbox' | 'knowledge' | 'team'>('inbox');
+  const [page, setPage] = useState<'inbox' | 'knowledge' | 'team' | 'branding'>('inbox');
   const [showKnowledge, setShowKnowledge] = useState(false);
   const [error, setError] = useState('');
   const [loggingOut, setLoggingOut] = useState(false);
+  const [branding, setBranding] = useState<Branding | null>(null);
+  const [loadingBranding, setLoadingBranding] = useState(true);
+  const [brandingReload, setBrandingReload] = useState(0);
+  const portal = useRef<HTMLDivElement>(null);
   const inbox = page === 'inbox';
   const owner = 'businessRole' in session && session.businessRole === 'owner';
   const support = 'id' in session ? session : null;
@@ -89,6 +101,27 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
   }, [onEnd, onSupportEnd, scope]);
   const clearError = useCallback(() => setError(''), []);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoadingBranding(true);
+    request<Branding>(`${scope}/branding`, 'GET', undefined, controller.signal).then(setBranding).catch(report).finally(() => {
+      if (!controller.signal.aborted) setLoadingBranding(false);
+    });
+    return () => controller.abort();
+  }, [brandingReload, report, scope]);
+
+  useEffect(() => {
+    const node = portal.current;
+    const color = branding?.color;
+    if (!node || !color) return;
+    node.style.setProperty('--portal-accent', color);
+    node.style.setProperty('--portal-accent-text', accentText(color));
+    return () => {
+      node.style.removeProperty('--portal-accent');
+      node.style.removeProperty('--portal-accent-text');
+    };
+  }, [branding?.color]);
+
   async function logout() {
     setLoggingOut(true);
     setError('');
@@ -100,20 +133,24 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
     finally { setLoggingOut(false); }
   }
 
-  return <div className="portal">
+  return <div className={`portal${branding?.color ? ' portal-custom' : ''}`} ref={portal}>
     <aside className="sidebar">
       <Brand />
-      <div className="business"><strong>{session.name}</strong><span>{session.displayPhone || 'Número por configurar'}</span></div>
+      <div className="business">
+        {branding?.hasLogo && <Image className="business-logo" src={`/api${scope}/branding/logo?v=${branding.version}`} alt="" width={144} height={64} unoptimized />}
+        <strong>{session.name}</strong><span>{session.displayPhone || 'Número por configurar'}</span>
+      </div>
       <nav aria-label="Portal">
         <button type="button" aria-current={inbox ? 'page' : undefined} onClick={() => { setPage('inbox'); clearError(); }}>Conversaciones</button>
         <button type="button" aria-current={page === 'knowledge' ? 'page' : undefined} onClick={() => { setShowKnowledge(true); setPage('knowledge'); clearError(); }}>Base de conocimiento</button>
         {owner && <button type="button" aria-current={page === 'team' ? 'page' : undefined} onClick={() => { setPage('team'); clearError(); }}>Equipo</button>}
+        {owner && <button type="button" aria-current={page === 'branding' ? 'page' : undefined} onClick={() => { setPage('branding'); clearError(); }}>Personalización</button>}
       </nav>
       <div className="sidebar-footer"><span>{session.email}</span><button type="button" disabled={loggingOut} onClick={() => void logout()}>{support ? 'Volver a administración' : 'Cerrar sesión'}</button></div>
     </aside>
     <main className="workspace">
       <div className="workspace-header">
-        <div><h1>{{ inbox: 'Conversaciones', knowledge: 'Base de conocimiento', team: 'Equipo' }[page]}</h1>
+        <div><h1>{{ inbox: 'Conversaciones', knowledge: 'Base de conocimiento', team: 'Equipo', branding: 'Personalización' }[page]}</h1>
           {support ? <p>Estás consultando {session.name}. El acceso dura hasta 15 minutos.</p> :
             page === 'knowledge' && <p>{owner ? 'Consulta y actualiza la guía que usa tu equipo.' : 'Consulta la guía y agrega preguntas frecuentes.'}</p>}</div>
         <div className="header-pills">{support ? <span className="pill demo">Soporte · Solo lectura</span> : <span className="pill manual">Atención manual</span>}{session.demo && <span className="pill demo">Demo local</span>}</div>
@@ -123,6 +160,9 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
       <Inbox visible={inbox} demo={session.demo && !support} scope={scope} report={report} clearError={clearError} />
       {showKnowledge && <KnowledgeEditor visible={page === 'knowledge'} scope={scope} mode={support ? 'read' : owner ? 'edit' : 'append'} report={report} clearError={clearError} />}
       {page === 'team' && owner && <TeamManagement onExpired={onEnd} />}
+      {page === 'branding' && owner && (branding ? <BrandingSettings branding={branding} onSave={setBranding} report={report} clearError={clearError} /> :
+        loadingBranding ? <p role="status">Cargando personalización…</p> :
+          <button type="button" className="secondary" onClick={() => { clearError(); setBrandingReload(value => value + 1); }}>Volver a cargar</button>)}
     </main>
   </div>;
 }

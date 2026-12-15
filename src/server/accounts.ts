@@ -39,6 +39,14 @@ type Account = { id: string; email: string; password_hash: string | null } & (
 type MemberAction = 'suspend' | 'reactivate' | 'delete';
 type Owner = { id: string; businessId: string };
 
+export async function requireOwner(tx: Queries, actor: Owner) {
+  if (await findBusinessSuspension(tx, actor.businessId)) throw new AccountError(403, businessSuspendedMessage);
+  const allowed = await tx.get(`SELECT 1 FROM @business_owners o
+    LEFT JOIN @suspended_accounts s ON s.account_id = o.account_id
+    WHERE o.business_id = ? AND o.account_id = ? AND s.account_id IS NULL`, actor.businessId, actor.id);
+  if (!allowed) throw new AccountError(403, 'Solo el dueño puede realizar este cambio.');
+}
+
 export const accountSchema = `
   CREATE TABLE IF NOT EXISTS @portal_migrations (id TEXT PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS @accounts (
@@ -97,14 +105,6 @@ export function accountStore(db: Database, initialKnowledge: string) {
     await tx.run('INSERT INTO @invitations VALUES (?,?,?) ON CONFLICT (account_id) DO UPDATE SET token_hash=excluded.token_hash, expires_at=excluded.expires_at',
       tokenHash(token), accountId, expiresAt);
     return { accountId, token, expiresAt };
-  }
-
-  async function requireOwner(tx: Queries, actor: Owner) {
-    if (await findBusinessSuspension(tx, actor.businessId)) throw new AccountError(403, businessSuspendedMessage);
-    const allowed = await tx.get(`SELECT 1 FROM @business_owners o
-      LEFT JOIN @suspended_accounts s ON s.account_id = o.account_id
-      WHERE o.business_id = ? AND o.account_id = ? AND s.account_id IS NULL`, actor.businessId, actor.id);
-    if (!allowed) throw new AccountError(403, 'Solo el dueño puede administrar el equipo de este negocio.');
   }
 
   async function findTeamMember(tx: Queries, accountId: string, actor?: Owner) {

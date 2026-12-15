@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import sharp from 'sharp';
 import { passwordHash, tokenHash } from '../src/server/accounts.ts';
 import { loadConfig } from '../src/server/config.ts';
 import { openDatabase } from '../src/server/database.ts';
@@ -135,6 +136,37 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
   let { cookie: teammate } = await request('/login', { method: 'POST', body: { email: second.email, password } });
   assert.equal((await request('/knowledge', { cookie: teammate })).data.content.services, 'Consulta privada');
   assert.equal((await request('/knowledge', { cookie: `portal_whats_session=${legacyToken}` })).data.content.services, 'Guía a');
+
+  const originalBranding = { color: null, hasLogo: false, version: 0 };
+  assert.deepEqual((await request('/branding', { cookie: customer })).data, originalBranding);
+  await request('/branding', { status: 401 });
+  await request('/branding', { cookie: teammate, method: 'PUT', body: { color: '#00ff00', version: 0 }, status: 403 });
+  await request('/branding', { cookie: admin, method: 'PUT', body: { color: '#00ff00', version: 0 }, status: 403 });
+  await request('/branding', { cookie: customer, method: 'PUT', body: { color: 'hotpink', version: 0 }, status: 400 });
+  const vector = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64');
+  await request('/branding', { cookie: customer, method: 'PUT', body: { color: null, logo: vector, version: 0 }, status: 400 });
+  const originalLogo = await sharp({ create: { width: 640, height: 384, channels: 4, background: '#0781d880' } }).webp().toBuffer();
+  const { data: branding } = await request('/branding', {
+    cookie: customer, method: 'PUT', body: { businessId: 'a', color: '#0781D8', logo: originalLogo.toString('base64'), version: 0 },
+  });
+  assert.deepEqual(branding, { color: '#0781d8', hasLogo: true, version: 1 });
+  assert.deepEqual((await request('/branding', { cookie: teammate })).data, branding);
+  assert.deepEqual((await request('/branding', { cookie: `portal_whats_session=${legacyToken}` })).data, originalBranding);
+  await request('/branding/logo', { cookie: `portal_whats_session=${legacyToken}`, status: 404 });
+  const imageResponse = await fetch(`${base}/api/branding/logo`, { headers: { cookie: teammate } });
+  assert.equal(imageResponse.headers.get('content-type'), 'image/png');
+  assert.equal(imageResponse.headers.get('cache-control'), 'no-store');
+  const metadata = await sharp(Buffer.from(await imageResponse.arrayBuffer())).metadata();
+  assert.equal(metadata.width, 320);
+  assert.equal(metadata.height, 192);
+  assert.equal(metadata.format, 'png');
+
+  const { data: colorChanged } = await request('/branding', { cookie: customer, method: 'PUT', body: { color: '#b91c1c', version: branding.version } });
+  assert.deepEqual(colorChanged, { color: '#b91c1c', hasLogo: true, version: 2 });
+  await request('/branding', { cookie: customer, method: 'PUT', body: { color: null, logo: null, version: branding.version }, status: 409 });
+  const { data: clearedBranding } = await request('/branding', { cookie: customer, method: 'PUT', body: { color: null, logo: null, version: colorChanged.version } });
+  assert.deepEqual(clearedBranding, { color: null, hasLogo: false, version: 3 });
+  await request('/branding/logo', { cookie: teammate, status: 404 });
 
   const customerAccount = business.members[0];
   async function changeAccess(accountId, action, cookie = admin, status = 200) {
