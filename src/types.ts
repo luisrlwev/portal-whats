@@ -17,6 +17,17 @@ export interface SupportAccess extends Omit<Session, 'businessRole'> { id: strin
 export interface Branding { color: string | null; hasLogo: boolean; version: number }
 export interface AssistantSettings { available: boolean; enabled: boolean }
 export interface AssistantReply { reply: string; handoff: boolean }
+export interface AssistantUsageRow {
+  businessId: string;
+  name: string;
+  previewRequests: number;
+  automaticRequests: number;
+  inputTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
+  estimatedNanoUsd: number;
+  unpricedRequests: number;
+}
 
 export interface Contact {
   id: string;

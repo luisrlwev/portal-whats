@@ -7,6 +7,7 @@ import type { Branding, Knowledge, KnowledgeContent } from '../types.ts';
 import type { PortalConfig } from './types.ts';
 import { whatsappConnections, whatsappConnectionSchema } from './whatsapp-connections.ts';
 import { assistantJobs, assistantSchema } from './assistant-jobs.ts';
+import { assistantUsage, assistantUsageSchema } from './assistant-usage.ts';
 
 export const blankKnowledge = (): KnowledgeContent => ({ businessName: '', services: '', terms: '', quoting: '', tone: '', humanSupport: '', faqs: [] });
 
@@ -68,6 +69,7 @@ export async function openStore(config: PortalConfig) {
       await exec(accountSchema);
       await exec(whatsappConnectionSchema);
       await exec(assistantSchema);
+      await exec(assistantUsageSchema);
       if (!await get("SELECT id FROM @portal_migrations WHERE id = 'message-author-v1'")) {
         const columns = postgres
           ? await all<{ name: string }>("SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'portal_whats' AND table_name = 'messages'")
@@ -151,6 +153,7 @@ export async function openStore(config: PortalConfig) {
     accounts: accountStore(db, JSON.stringify(blankKnowledge())),
     whatsappConnections: whatsappConnections(db),
     assistantJobs: assistantJobs(db),
+    assistantUsage: assistantUsage(db),
     business(businessId: string) {
       return get<{ id: string; name: string; displayPhone: string; suspended: boolean | number }>(`
         SELECT b.id, COALESCE(NULLIF(b.name, ''), b.id) AS name, b.display_phone AS "displayPhone", s.business_id IS NOT NULL AS suspended

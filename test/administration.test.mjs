@@ -70,7 +70,11 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
     PORTAL_ORIGIN: origin,
     ...(database.kind === 'postgres' ? { DATABASE_URL: database.url } : { PORTAL_DB_PATH: database.path }),
   } });
-  portal = await createPortal(runtimeConfig);
+  portal = await createPortal({ ...runtimeConfig, ai: { apiKey: 'fixture', model: 'gpt-6.1-terra' } }, { async fetcher(url) {
+    assert.equal(url, 'https://api.openai.com/v1/responses');
+    return Response.json({ status: 'completed', usage: { input_tokens: 1000, output_tokens: 200 },
+      output: [{ type: 'message', content: [{ type: 'output_text', text: '{"reply":"Respuesta de prueba","handoff":false}' }] }] });
+  } });
   server = createServer(portal.handle);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -123,6 +127,11 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
   const { data: guide } = await request('/knowledge', { cookie: customer });
   assert.equal(guide.content.businessName, 'Consultorio Costa');
   await request('/knowledge', { cookie: customer, method: 'PUT', body: { ...guide, content: { ...guide.content, services: 'Consulta privada' } } });
+  await request('/knowledge/assistant/preview', { cookie: customer, method: 'POST', body: { question: '¿Qué ofrecen?' } });
+  const { data: usage } = await request('/admin/assistant-usage', { cookie: admin });
+  assert.equal(usage.length, 3);
+  assert.equal(usage.find(row => row.name === 'Consultorio Costa').estimatedNanoUsd, 2_000_000);
+  assert.equal(usage.find(row => row.businessId === 'a').previewRequests, 0);
 
   const directory = (await request('/admin/businesses', { cookie: admin })).data;
   assert.equal(directory.length, 3);

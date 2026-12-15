@@ -2,6 +2,7 @@ import type { AssistantReply, KnowledgeContent } from '../types.ts';
 import { AccountError } from './accounts.ts';
 import { objectFields } from './types.ts';
 import type { PortalConfig } from './types.ts';
+import type { AssistantUsageScope, assistantUsage } from './assistant-usage.ts';
 
 export const assistantHandoff: AssistantReply = { reply: 'Voy a pedirle a alguien del equipo que te ayude con esto.', handoff: true };
 export type AssistantContext = { direction: 'in' | 'out'; body: string }[];
@@ -18,8 +19,10 @@ const instructions = [
 
 const unavailable = 'La IA no pudo responder en este momento. Inténtalo de nuevo.';
 
-export function createAssistant(config: NonNullable<PortalConfig['ai']>, fetcher: typeof fetch = fetch) {
-  return async (guide: KnowledgeContent, question: string, context: AssistantContext = []): Promise<AssistantReply> => {
+export function createAssistant(config: NonNullable<PortalConfig['ai']>, usage: ReturnType<typeof assistantUsage>, fetcher: typeof fetch = fetch) {
+  return async (scope: AssistantUsageScope, guide: KnowledgeContent, question: string, context: AssistantContext = []): Promise<AssistantReply> => {
+    const usageId = await usage.start(scope, config.model);
+    let result: Record<string, unknown> | undefined;
     try {
       const response = await fetcher('https://api.openai.com/v1/responses', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000),
@@ -31,8 +34,8 @@ export function createAssistant(config: NonNullable<PortalConfig['ai']>, fetcher
           } },
         }),
       });
+      result = objectFields(await response.json());
       if (!response.ok) throw new Error('OpenAI request failed');
-      const result = objectFields(await response.json());
       if (result.status !== 'completed' || !Array.isArray(result.output)) throw new Error('Incomplete model response');
       for (const item of result.output) {
         const message = objectFields(item);
@@ -51,5 +54,8 @@ export function createAssistant(config: NonNullable<PortalConfig['ai']>, fetcher
       }
       throw new Error('Invalid model response');
     } catch { throw new AccountError(502, unavailable); }
+    finally {
+      if (result) await usage.record(usageId, result, config.model).catch(() => console.error('No se pudo guardar el consumo de OpenAI.'));
+    }
   };
 }

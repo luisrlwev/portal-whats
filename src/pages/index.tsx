@@ -9,6 +9,7 @@ import { KnowledgeEditor } from '../components/KnowledgeEditor.tsx';
 import { Administration, TeamManagement } from '../components/Administration.tsx';
 import { BrandingSettings } from '../components/BrandingSettings.tsx';
 import { AssistantPanel } from '../components/AssistantPanel.tsx';
+import { AssistantUsage } from '../components/AssistantUsage.tsx';
 
 function Brand() {
   return <div className="brand"><span className="brand-mark" aria-hidden="true">…</span> Portal WhatsApp</div>;
@@ -74,7 +75,7 @@ function Login({ demo, notice, onAttempt, onLogin }: { demo: boolean; notice: st
 }
 
 function Workspace({ session, onEnd, onSupportEnd }: { session: Session | SupportAccess; onEnd: (message: string) => void; onSupportEnd: () => void }) {
-  const [page, setPage] = useState<'inbox' | 'knowledge' | 'team' | 'branding'>('inbox');
+  const [page, setPage] = useState<'inbox' | 'knowledge' | 'team' | 'branding' | 'usage'>('inbox');
   const [showKnowledge, setShowKnowledge] = useState(false);
   const [error, setError] = useState('');
   const [loggingOut, setLoggingOut] = useState(false);
@@ -147,13 +148,14 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
         <button type="button" aria-current={page === 'knowledge' ? 'page' : undefined} onClick={() => { setShowKnowledge(true); setPage('knowledge'); clearError(); }}>Base de conocimiento</button>
         {owner && <button type="button" aria-current={page === 'team' ? 'page' : undefined} onClick={() => { setPage('team'); clearError(); }}>Equipo</button>}
         {owner && <button type="button" aria-current={page === 'branding' ? 'page' : undefined} onClick={() => { setPage('branding'); clearError(); }}>Personalización</button>}
+        {owner && <button type="button" aria-current={page === 'usage' ? 'page' : undefined} onClick={() => { setPage('usage'); clearError(); }}>Uso de IA</button>}
         {owner && !session.demo && <a className="sidebar-link" href="/conectar-whatsapp">Conectar WhatsApp</a>}
       </nav>
       <div className="sidebar-footer"><span>{session.email}</span><button type="button" disabled={loggingOut} onClick={() => void logout()}>{support ? 'Volver a administración' : 'Cerrar sesión'}</button></div>
     </aside>
     <main className="workspace">
       <div className="workspace-header">
-        <div><h1>{{ inbox: 'Conversaciones', knowledge: 'Base de conocimiento', team: 'Equipo', branding: 'Personalización' }[page]}</h1>
+        <div><h1>{{ inbox: 'Conversaciones', knowledge: 'Base de conocimiento', team: 'Equipo', branding: 'Personalización', usage: 'Uso de IA' }[page]}</h1>
           {support ? <p>Estás consultando {session.name}. El acceso dura hasta 15 minutos.</p> :
             page === 'knowledge' && <p>{owner ? 'Consulta y actualiza la guía que usa tu equipo.' : 'Consulta la guía y agrega preguntas frecuentes.'}</p>}</div>
         <div className="header-pills">{support ? <span className="pill demo">Soporte · Solo lectura</span> : <span className="pill manual">{assistantEnabled ? 'Atención con IA' : 'Atención manual'}</span>}{session.demo && <span className="pill demo">Demo local</span>}</div>
@@ -164,6 +166,7 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
       {page === 'knowledge' && owner && <AssistantPanel connected={session.connected && !session.demo} onEnabled={setAssistantEnabled} report={report} clearError={clearError} />}
       {showKnowledge && <KnowledgeEditor visible={page === 'knowledge'} scope={scope} mode={support ? 'read' : owner ? 'edit' : 'append'} report={report} clearError={clearError} />}
       {page === 'team' && owner && <TeamManagement onExpired={onEnd} />}
+      {page === 'usage' && owner && <AssistantUsage report={report} clearError={clearError} />}
       {page === 'branding' && owner && (branding ? <BrandingSettings branding={branding} onSave={setBranding} report={report} clearError={clearError} /> :
         loadingBranding ? <p role="status">Cargando personalización…</p> :
           <button type="button" className="secondary" onClick={() => { clearError(); setBrandingReload(value => value + 1); }}>Volver a cargar</button>)}

@@ -83,6 +83,12 @@ function knowledgeVersion(version: unknown) {
   return version;
 }
 
+function usageMonth(value: string | null) {
+  if (value === null) return new Date().toISOString().slice(0, 7);
+  if (value.length !== 7 || !/^[2-9]\d{3}-(?:0[1-9]|1[0-2])$/.test(value)) throw new HttpError(400, 'Selecciona un mes válido.');
+  return value;
+}
+
 function knowledgeInput(value: unknown) {
   const input = objectFields(value);
   const version = knowledgeVersion(input.version);
@@ -122,7 +128,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
   if (config.demo) await seedDemo(store);
   const whatsapp = createWhatsApp(store, config, fetcher);
   const connections = new Map(config.businesses.map(business => [business.id, business]));
-  const assistant = config.ai ? createAssistant(config.ai, fetcher) : undefined;
+  const assistant = config.ai ? createAssistant(config.ai, store.assistantUsage, fetcher) : undefined;
   const signup = config.meta?.signup;
   const meta = config.meta && signup ? createMetaClient({ ...config.meta, signup }, fetcher) : undefined;
   async function rateLimit(req: IncomingMessage) {
@@ -151,7 +157,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
       try {
         const input = await store.assistantJobs.input(job);
         if (!input) return;
-        const result = await assistant(guide.content, input.question, input.context);
+        const result = await assistant({ businessId, source: 'automatic' }, guide.content, input.question, input.context);
         const sent = await whatsapp.send(connections.get(businessId) ?? { id: businessId, phoneId: '' }, conversationId,
           { requestId: job.messageId, body: result.reply }, { job, handoff: result.handoff });
         if (sent?.status === 'failed') await store.assistantJobs.handoff(job);
@@ -240,6 +246,9 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         if (isTeamRoute && !actor) throw new HttpError(403, 'Solo el dueño puede administrar el equipo.');
         const actionPath = pathname.slice((isTeamRoute ? '/api/team' : '/api/admin').length);
         if (actionPath === '/businesses' && method === 'GET') return json(res, await store.accounts.listBusinesses(actor?.businessId));
+        if (isAdminRoute && actionPath === '/assistant-usage' && method === 'GET') {
+          return json(res, await store.assistantUsage.monthly(usageMonth(url.searchParams.get('month'))));
+        }
         if (isAdminRoute && actionPath === '/business-access' && method === 'POST') {
           const { businessId: target, suspended } = objectFields(parseJson(await rawBody(req, 4000)));
           if (typeof target !== 'string' || !/^(?:[ab]|[a-f0-9-]{36})$/.test(target) || typeof suspended !== 'boolean') {
@@ -387,6 +396,10 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
           return json(res, { ok: true });
         }
       }
+      if (pathname === '/api/knowledge/assistant/usage' && method === 'GET') {
+        if (account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede consultar el uso de IA de su negocio.');
+        return json(res, await store.assistantUsage.monthly(usageMonth(url.searchParams.get('month')), businessId));
+      }
       if (pathname === '/api/knowledge/assistant' || pathname === '/api/knowledge/assistant/preview') {
         if (account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede configurar y probar la IA.');
         if (method === 'GET' && pathname === '/api/knowledge/assistant') return json(res, { available: Boolean(assistant), enabled: Boolean(assistant && await store.assistantJobs.enabled(business.id)) });
@@ -403,7 +416,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
           const text = field(question, 1500, true);
           if (!await store.recordLoginAttempt(`assistant-preview:${account.id}`)) throw new HttpError(429, 'Espera unos minutos antes de hacer otra prueba.');
           const guide = await store.readKnowledge(business.id, business.name);
-          return json(res, wantsPerson(text) ? assistantHandoff : await assistant(guide.content, text));
+          return json(res, wantsPerson(text) ? assistantHandoff : await assistant({ businessId, source: 'preview' }, guide.content, text));
         }
         throw new HttpError(405, 'Método no permitido.');
       }

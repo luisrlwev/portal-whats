@@ -3,17 +3,24 @@ import type { FormEvent } from 'react';
 import { ApiError, errorMessage, request, wasAborted } from '../client/api.ts';
 import { knowledgeBusinessNameLimit } from '../types.ts';
 import type { AdminBusiness, AdminMember, AdminSession, Invitation, SupportAccess } from '../types.ts';
+import { AssistantUsage } from './AssistantUsage.tsx';
 
 interface Props { session: AdminSession; onEnd: (message: string) => void; onSupport: (access: SupportAccess) => void }
 
 export function Administration({ session, onEnd, onSupport }: Props) {
   const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState('');
+  const [page, setPage] = useState<'businesses' | 'usage'>('businesses');
+  const report = useCallback((failure: unknown) => {
+    if (failure instanceof ApiError && failure.status === 401) onEnd('Tu sesión terminó. Vuelve a ingresar.');
+    else setError(errorMessage(failure));
+  }, [onEnd]);
+  const clearError = useCallback(() => setError(''), []);
 
   async function logout() {
     setLoggingOut(true);
     try { await request('/logout', 'POST'); onEnd(''); }
-    catch (failure) { setError(errorMessage(failure)); }
+    catch (failure) { report(failure); }
     finally { setLoggingOut(false); }
   }
 
@@ -21,13 +28,17 @@ export function Administration({ session, onEnd, onSupport }: Props) {
     <aside className="sidebar">
       <div className="brand"><span className="brand-mark" aria-hidden="true">…</span> Portal WhatsApp</div>
       <div className="business"><strong>Superadministrador</strong></div>
+      <nav aria-label="Administración">
+        <button type="button" aria-current={page === 'businesses' ? 'page' : undefined} onClick={() => { clearError(); setPage('businesses'); }}>Negocios y usuarios</button>
+        <button type="button" aria-current={page === 'usage' ? 'page' : undefined} onClick={() => { clearError(); setPage('usage'); }}>Uso de IA</button>
+      </nav>
       <div className="sidebar-footer"><span>{session.email}</span>
         <button type="button" disabled={loggingOut} onClick={() => void logout()}>Cerrar sesión</button></div>
     </aside>
     <main className="workspace">
-      <header className="workspace-header"><h1>Negocios y usuarios</h1></header>
+      <header className="workspace-header"><h1>{page === 'usage' ? 'Uso de IA' : 'Negocios y usuarios'}</h1></header>
       {error && <p className="error notice" role="alert">{error}</p>}
-      <TeamManagement onExpired={onEnd} onSupport={onSupport} />
+      {page === 'usage' ? <AssistantUsage agency report={report} clearError={clearError} /> : <TeamManagement onExpired={onEnd} onSupport={onSupport} />}
     </main>
   </div>;
 }

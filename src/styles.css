@@ -139,6 +139,16 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .assistant-preview { display: grid; gap: .65rem; }
 .assistant-result { border-radius: 10px; background: var(--paper); padding: .75rem; overflow-wrap: anywhere; }
 .assistant-result p { margin-top: .25rem; white-space: pre-wrap; }
+.usage-toolbar { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: .65rem; }
+.usage-toolbar input { width: auto; }
+.usage-table-wrap { overflow-x: auto; }
+.usage-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.usage-table th, .usage-table td { padding: .7rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.usage-table th:first-child { text-align: left; white-space: normal; min-width: 8rem; overflow-wrap: anywhere; }
+.usage-table thead th, .usage-table tfoot { background: var(--paper); }
+.usage-table tfoot { font-weight: 700; }
+.usage-table small { display: block; color: var(--muted); font-weight: 400; }
+.usage-report > p { color: var(--muted); }
 .faq-add { display: grid; gap: .8rem; margin-top: 1rem; }
 .faq-add .knowledge-footer { margin-top: 0; }
 .danger { color: #842d27; }
