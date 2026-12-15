@@ -32,7 +32,9 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
       if (input.question === 'Fallo del proveedor') return new Response(null, { status: 503 });
       if (input.question === 'Atención compartida') { modelRunning(); await waitForManual; }
       const handoff = input.question === 'Tema fuera de la guía';
-      const answer = JSON.stringify({ reply: input.guide.faqs[0].answer, handoff });
+      const reply = input.question === '¿Y el sábado?' && input.context[0]?.body === '¿Cuál es su horario?'
+        ? 'El sábado atendemos de 10 a 2.' : input.guide.faqs[0].answer;
+      const answer = JSON.stringify({ reply, handoff });
       return Response.json({ status: 'completed', model: input.question === 'Otro modelo' ? 'modelo-de-prueba' : 'gpt-6.1-terra',
         usage: { input_tokens: 1400, output_tokens: 75, input_tokens_details: { cached_tokens: 500, cache_write_tokens: 200,
           cache_write_tokens_details: { ttl_30m_tokens: 150, ttl_12h_tokens: 50 } } },
@@ -76,8 +78,23 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   for (const [business, cookie] of [[a, cookieA], [b, cookieB]]) {
     const preview = await post(`${path}/preview`, cookie, { question: '¿Cuál es su horario?' });
     assert.deepEqual(preview.data, { reply: replies[business.id], handoff: false });
+    assert.deepEqual(modelInputs.at(-1).context, []);
   }
+  const context = [{ direction: 'in', body: '¿Cuál es su horario?' }, { direction: 'out', body: replies.a }];
+  const followUp = await post(`${path}/preview`, cookieA, { question: '¿Y el sábado?', context, businessId: 'b' });
+  assert.deepEqual(followUp.data, { reply: 'El sábado atendemos de 10 a 2.', handoff: false });
+  assert.deepEqual(modelInputs.at(-1).context, context);
+  assert.equal(modelInputs.at(-1).guide.faqs[0].answer, replies.a);
+  const invalidContext = [
+    [context[0]], [...context].reverse(), Array.from({ length: 5 }, () => context).flat(),
+    [{ ...context[0], body: 'x'.repeat(801) }, context[1]],
+  ];
+  for (const history of invalidContext) await post(`${path}/preview`, cookieA, { question: '¿Y el sábado?', context: history }, 400);
+  const handoff = await post(`${path}/preview`, cookieA, { question: 'Quiero hablar con una persona', context });
+  assert.equal(handoff.data.handoff, true);
+  assert.equal(modelInputs.length, 3);
   assert.equal(sent.length, 0);
+  assert.deepEqual((await request('/conversations', { cookie: cookieA })).data.conversations, []);
   await request(path, { cookie: cookieA, method: 'PUT', body: { enabled: true } });
 
   function message(business, body, from) {
@@ -96,7 +113,7 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   await drain();
   await webhook(entryA, entryB);
   await drain();
-  assert.equal(modelInputs.length, 3);
+  assert.equal(modelInputs.length, 4);
   assert.equal(sent.length, 1);
   assert.match(sent[0].url, /\/2000\/messages$/);
   assert.equal(sent[0].payload.text.body, replies.a);
@@ -142,8 +159,8 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   await request(`${path}/usage?month=2026-13`, { cookie: cookieA, status: 400 });
   const month = new Date().toISOString().slice(0, 7);
   const { data: [usageA] } = await request(`${path}/usage?month=${month}&businessId=b`, { cookie: cookieA });
-  assert.deepEqual(usageA, { businessId: 'a', name: a.name, previewRequests: 1, automaticRequests: 4, inputTokens: 5600,
-    cachedTokens: 2000, outputTokens: 300, estimatedNanoUsd: 5_650_000, unpricedRequests: 1 });
+  assert.deepEqual(usageA, { businessId: 'a', name: a.name, previewRequests: 2, automaticRequests: 4, inputTokens: 7000,
+    cachedTokens: 2500, outputTokens: 375, estimatedNanoUsd: 7_062_500, unpricedRequests: 1 });
   const { data: usageB } = await request(`${path}/usage`, { cookie: cookieB });
   assert.deepEqual(usageB, [{ businessId: 'b', name: b.name, previewRequests: 2, automaticRequests: 0, inputTokens: 2800,
     cachedTokens: 1000, outputTokens: 150, estimatedNanoUsd: 1_412_500, unpricedRequests: 1 }]);

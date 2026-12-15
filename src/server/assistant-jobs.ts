@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { findBusinessSuspension, requireOwner } from './accounts.ts';
 import type { Database, Queries } from './database.ts';
-import type { AssistantContext } from './assistant.ts';
+import { assistantContextLimit, assistantContextMessageLimit } from '../types.ts';
+import type { AssistantMessage } from '../types.ts';
 
 export const assistantSchema = `
   CREATE TABLE IF NOT EXISTS @assistant_settings (
@@ -84,10 +85,10 @@ export function assistantJobs(db: Database) {
         job.businessId, job.conversationId, job.messageId);
       const question = message?.body?.trim();
       if (!question) return;
-      const context = await db.all<AssistantContext[number]>(`SELECT direction, body FROM @messages
+      const context = await db.all<AssistantMessage>(`SELECT direction, body FROM @messages
         WHERE business_id = ? AND conversation_id = ? AND occurred_at <= ? AND id <> ? AND kind = 'text' AND body IS NOT NULL
-        ORDER BY occurred_at DESC, id DESC LIMIT 8`, job.businessId, job.conversationId, job.inboundAt, job.messageId);
-      return { question, context: context.reverse().map(item => ({ ...item, body: item.body.slice(0, 800) })) };
+        ORDER BY occurred_at DESC, id DESC LIMIT ?`, job.businessId, job.conversationId, job.inboundAt, job.messageId, assistantContextLimit);
+      return { question, context: context.reverse().map(item => ({ ...item, body: item.body.slice(0, assistantContextMessageLimit) })) };
     },
     handoff(job: AssistantJob) {
       return db.transaction(async tx => {

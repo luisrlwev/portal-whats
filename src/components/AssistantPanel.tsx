@@ -1,24 +1,21 @@
 import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
 import { request, wasAborted } from '../client/api.ts';
-import type { AssistantReply, AssistantSettings } from '../types.ts';
+import type { AssistantSettings } from '../types.ts';
+import { AssistantPreviewChat } from './AssistantPreviewChat.tsx';
 
 const path = '/knowledge/assistant';
 interface Props {
-  connected: boolean;
+  visible: boolean;
   onEnabled: (enabled: boolean) => void;
   report: (error: unknown) => void;
   clearError: () => void;
 }
 
-export function AssistantPanel({ connected, onEnabled, report, clearError }: Props) {
+export function AssistantPanel({ visible, onEnabled, report, clearError }: Props) {
   const [settings, setSettings] = useState<AssistantSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [question, setQuestion] = useState('');
-  const [result, setResult] = useState<AssistantReply | null>(null);
   const [status, setStatus] = useState('');
 
   useEffect(() => {
@@ -46,18 +43,7 @@ export function AssistantPanel({ connected, onEnabled, report, clearError }: Pro
     finally { setBusy(false); }
   }
 
-  async function preview(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!settings?.available || !question.trim() || testing) return;
-    setTesting(true);
-    setResult(null);
-    clearError();
-    try { setResult(await request<AssistantReply>(`${path}/preview`, 'POST', { question })); }
-    catch (error) { report(error); }
-    finally { setTesting(false); }
-  }
-
-  return <section className="admin-card assistant-panel" aria-label="Asistente de IA">
+  return <section className="admin-card assistant-panel" aria-label="Asistente de IA" hidden={!visible}>
     <header className="assistant-header">
       <div><h2>Asistente de IA</h2>{settings?.available && <p>{settings.enabled ? 'Respuestas automáticas activas' : 'Atención manual'}</p>}</div>
       {settings?.available && <button type="button" className="secondary" disabled={busy} onClick={() => void toggle()}>
@@ -68,16 +54,8 @@ export function AssistantPanel({ connected, onEnabled, report, clearError }: Pro
       <div><button type="button" className="secondary" onClick={() => { clearError(); setReload(value => value + 1); }}>Volver a cargar</button></div> :
       !settings.available ? <p>La agencia aún tiene que configurar OpenAI.</p> : <>
         <p>En modo automático, OpenAI usa la guía guardada y el texto reciente de la conversación para preparar la respuesta.</p>
-        {!connected && <p>La prueba está disponible aquí. Conecta WhatsApp para responder a clientes reales.</p>}
         {status && <p role="status">{status}</p>}
-        <form className="assistant-preview" onSubmit={preview}>
-          <label>Pregunta de prueba<textarea value={question} onChange={event => setQuestion(event.target.value)} maxLength={1500} rows={2} required /></label>
-          <div><button className="primary" disabled={testing || !question.trim()}>{testing ? 'Generando respuesta…' : 'Probar respuesta'}</button></div>
-        </form>
-        {result && <div className="assistant-result" role="status">
-          <strong>{result.handoff ? 'La IA canalizaría al equipo' : 'Respuesta de prueba'}</strong>
-          <p>{result.reply}</p>
-        </div>}
+        <AssistantPreviewChat visible={visible} report={report} />
       </>}
   </section>;
 }

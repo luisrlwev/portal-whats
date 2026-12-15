@@ -163,7 +163,7 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
       {error && <p className="error notice" role="alert">{error}</p>}
       {inbox && !session.connected && <p className="notice" role="status">WhatsApp está pendiente de conexión.</p>}
       <Inbox visible={inbox} demo={session.demo && !support} scope={scope} report={report} clearError={clearError} />
-      {page === 'knowledge' && owner && <AssistantPanel connected={session.connected && !session.demo} onEnabled={setAssistantEnabled} report={report} clearError={clearError} />}
+      {showKnowledge && owner && <AssistantPanel visible={page === 'knowledge'} onEnabled={setAssistantEnabled} report={report} clearError={clearError} />}
       {showKnowledge && <KnowledgeEditor visible={page === 'knowledge'} scope={scope} mode={support ? 'read' : owner ? 'edit' : 'append'} report={report} clearError={clearError} />}
       {page === 'team' && owner && <TeamManagement onExpired={onEnd} />}
       {page === 'usage' && owner && <AssistantUsage report={report} clearError={clearError} />}

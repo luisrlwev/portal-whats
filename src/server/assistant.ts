@@ -1,11 +1,10 @@
-import type { AssistantReply, KnowledgeContent } from '../types.ts';
+import type { AssistantMessage, AssistantReply, KnowledgeContent } from '../types.ts';
 import { AccountError } from './accounts.ts';
 import { objectFields } from './types.ts';
 import type { PortalConfig } from './types.ts';
 import type { AssistantUsageScope, assistantUsage } from './assistant-usage.ts';
 
 export const assistantHandoff: AssistantReply = { reply: 'Voy a pedirle a alguien del equipo que te ayude con esto.', handoff: true };
-export type AssistantContext = { direction: 'in' | 'out'; body: string }[];
 
 const instructions = [
   'Eres el asistente virtual de atención de un solo negocio. Contesta al cliente con lenguaje natural y la brevedad de un chat de WhatsApp.',
@@ -20,7 +19,7 @@ const instructions = [
 const unavailable = 'La IA no pudo responder en este momento. Inténtalo de nuevo.';
 
 export function createAssistant(config: NonNullable<PortalConfig['ai']>, usage: ReturnType<typeof assistantUsage>, fetcher: typeof fetch = fetch) {
-  return async (scope: AssistantUsageScope, guide: KnowledgeContent, question: string, context: AssistantContext = []): Promise<AssistantReply> => {
+  return async (scope: AssistantUsageScope, guide: KnowledgeContent, question: string, context: AssistantMessage[] = []): Promise<AssistantReply> => {
     const usageId = await usage.start(scope, config.model);
     let result: Record<string, unknown> | undefined;
     try {

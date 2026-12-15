@@ -17,6 +17,10 @@ export interface SupportAccess extends Omit<Session, 'businessRole'> { id: strin
 export interface Branding { color: string | null; hasLogo: boolean; version: number }
 export interface AssistantSettings { available: boolean; enabled: boolean }
 export interface AssistantReply { reply: string; handoff: boolean }
+export interface AssistantMessage { direction: 'in' | 'out'; body: string }
+export const assistantQuestionLimit = 1500;
+export const assistantContextLimit = 8;
+export const assistantContextMessageLimit = 800;
 export interface AssistantUsageRow {
   businessId: string;
   name: string;

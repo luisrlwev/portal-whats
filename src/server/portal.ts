@@ -2,7 +2,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { mkdirSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { dirname } from 'node:path';
-import { knowledgeBusinessNameLimit, knowledgeFields } from '../types.ts';
+import { assistantContextLimit, assistantContextMessageLimit, assistantQuestionLimit, knowledgeBusinessNameLimit, knowledgeFields } from '../types.ts';
+import type { AssistantMessage } from '../types.ts';
 import { brandingLogoDimensions, brandingLogoUploadMaxBytes, hasLogoImageHeader } from '../branding-logo.ts';
 import { objectFields } from './types.ts';
 import type { PortalConfig } from './types.ts';
@@ -76,6 +77,18 @@ function field(value: unknown, limit: number, required = false) {
 function faqInput(value: unknown) {
   const faq = objectFields(value);
   return { question: field(faq.question, 180, true), answer: field(faq.answer, 500, true) };
+}
+
+function previewContext(value: unknown): AssistantMessage[] {
+  if (value === undefined) return [];
+  const message = 'El historial del chat de prueba no es válido.';
+  if (!Array.isArray(value) || value.length > assistantContextLimit || value.length % 2 !== 0) throw new HttpError(400, message);
+  return value.map((item, index) => {
+    const input = objectFields(item);
+    const direction = index % 2 === 0 ? 'in' : 'out';
+    if (input.direction !== direction) throw new HttpError(400, message);
+    return { direction, body: field(input.body, assistantContextMessageLimit, true) };
+  });
 }
 
 function knowledgeVersion(version: unknown) {
@@ -412,11 +425,12 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         }
         if (method === 'POST' && pathname === '/api/knowledge/assistant/preview') {
           if (!assistant) throw new HttpError(503, 'La agencia aún tiene que configurar OpenAI.');
-          const { question } = objectFields(parseJson(await rawBody(req, 12_000)));
-          const text = field(question, 1500, true);
+          const { question, context } = objectFields(parseJson(await rawBody(req)));
+          const text = field(question, assistantQuestionLimit, true);
+          const history = previewContext(context);
           if (!await store.recordLoginAttempt(`assistant-preview:${account.id}`)) throw new HttpError(429, 'Espera unos minutos antes de hacer otra prueba.');
           const guide = await store.readKnowledge(business.id, business.name);
-          return json(res, wantsPerson(text) ? assistantHandoff : await assistant({ businessId, source: 'preview' }, guide.content, text));
+          return json(res, wantsPerson(text) ? assistantHandoff : await assistant({ businessId, source: 'preview' }, guide.content, text, history));
         }
         throw new HttpError(405, 'Método no permitido.');
       }
