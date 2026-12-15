@@ -1,22 +1,27 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import type { SQLInputValue } from 'node:sqlite';
+import type { Knowledge, KnowledgeContent } from '../types.ts';
+import type { PortalConfig } from './types.ts';
 
 const sessionLength = 8 * 60 * 60 * 1000;
-const tokenHash = token => createHash('sha256').update(token).digest('hex');
+const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
 const randomToken = () => randomBytes(32).toString('hex');
 
-export const blankKnowledge = () => ({ services: '', terms: '', quoting: '', tone: '', humanSupport: '', faqs: [] });
+export const blankKnowledge = (): KnowledgeContent => ({ services: '', terms: '', quoting: '', tone: '', humanSupport: '', faqs: [] });
 
-function passwordHash(password, salt = randomBytes(16).toString('hex')) {
+function passwordHash(password: string, salt = randomBytes(16).toString('hex')) {
   return `${salt}:${scryptSync(password, salt, 64).toString('hex')}`;
 }
 
-function verifyPassword(password, stored) {
+function verifyPassword(password: string, stored: string) {
   const [salt] = stored.split(':');
   return timingSafeEqual(Buffer.from(passwordHash(password, salt)), Buffer.from(stored));
 }
 
-export function openStore(config) {
+interface DemoThread { contact: string; name: string; texts: string[]; minutes?: number; pending?: boolean }
+
+export function openStore(config: PortalConfig) {
   const db = new DatabaseSync(config.dbPath, { timeout: 3000 });
   db.exec(`
     PRAGMA foreign_keys = ON;
@@ -52,10 +57,10 @@ export function openStore(config) {
     CREATE INDEX IF NOT EXISTS thread_order ON messages(business_id, conversation_id, occurred_at, id);
   `);
 
-  const get = (sql, ...args) => db.prepare(sql).get(...args);
-  const all = (sql, ...args) => db.prepare(sql).all(...args);
-  const run = (sql, ...args) => db.prepare(sql).run(...args);
-  function transaction(callback) {
+  const get = <T,>(sql: string, ...args: SQLInputValue[]) => db.prepare(sql).get(...args) as T | undefined;
+  const all = <T,>(sql: string, ...args: SQLInputValue[]) => db.prepare(sql).all(...args) as T[];
+  const run = (sql: string, ...args: SQLInputValue[]) => db.prepare(sql).run(...args);
+  function transaction<T>(callback: () => T): T {
     db.exec('BEGIN IMMEDIATE');
     try {
       const result = callback();
@@ -68,7 +73,7 @@ export function openStore(config) {
   }
 
   transaction(() => {
-    const columns = new Set(all('PRAGMA table_info(conversations)').map(column => column.name));
+    const columns = new Set(all<{ name: string }>('PRAGMA table_info(conversations)').map(column => column.name));
     if (!columns.has('contact_phone')) {
       db.exec(`
         ALTER TABLE conversations ADD COLUMN contact_phone TEXT;
@@ -80,16 +85,16 @@ export function openStore(config) {
       `);
     }
     const mode = config.demo ? 'demo' : 'live';
-    const existing = get('SELECT mode FROM portal_mode');
+    const existing = get<{ mode: string }>('SELECT mode FROM portal_mode');
     if (existing && existing.mode !== mode) throw new Error('Usa bases distintas para demo y operación real.');
     run('INSERT OR IGNORE INTO portal_mode VALUES (?)', mode);
     for (const business of config.businesses) {
-      const record = get('SELECT * FROM businesses WHERE id = ?', business.id);
+      const record = get<{ waba_id: string; phone_id: string }>('SELECT * FROM businesses WHERE id = ?', business.id);
       if (record && (record.waba_id !== business.wabaId || record.phone_id !== business.phoneId)) {
         throw new Error('La base ya está vinculada a otros números de WhatsApp.');
       }
       run('INSERT OR IGNORE INTO businesses VALUES (?, ?, ?)', business.id, business.wabaId, business.phoneId);
-      const user = get('SELECT * FROM users WHERE business_id = ?', business.id);
+      const user = get<{ email: string; password_hash: string }>('SELECT * FROM users WHERE business_id = ?', business.id);
       if (!user || user.email !== business.email || !verifyPassword(business.password, user.password_hash)) {
         run('INSERT INTO users VALUES (?, ?, ?) ON CONFLICT(business_id) DO UPDATE SET email=excluded.email, password_hash=excluded.password_hash',
           business.id, business.email, passwordHash(business.password));
@@ -103,12 +108,12 @@ export function openStore(config) {
   const dummyHash = passwordHash(randomToken());
   return {
     db, get, all, run, transaction,
-    authenticate(email, password) {
-      const user = get('SELECT * FROM users WHERE email = ?', email);
+    authenticate(email: string, password: string) {
+      const user = get<{ business_id: string; password_hash: string }>('SELECT * FROM users WHERE email = ?', email);
       const valid = verifyPassword(password, user?.password_hash ?? dummyHash);
       return valid && user ? user.business_id : null;
     },
-    startSession(businessId, previousToken) {
+    startSession(businessId: string, previousToken: string) {
       const token = randomToken();
       const now = Date.now();
       transaction(() => {
@@ -117,21 +122,22 @@ export function openStore(config) {
       });
       return token;
     },
-    session(token) {
-      return get('SELECT business_id FROM sessions WHERE token_hash = ? AND expires_at > ?', tokenHash(token), Date.now())?.business_id;
+    session(token: string) {
+      return get<{ business_id: string }>('SELECT business_id FROM sessions WHERE token_hash = ? AND expires_at > ?', tokenHash(token), Date.now())?.business_id;
     },
-    endSession(token) {
+    endSession(token: string) {
       run('DELETE FROM sessions WHERE token_hash = ?', tokenHash(token));
     },
-    readKnowledge(businessId) {
-      const row = get('SELECT content, version FROM knowledge WHERE business_id = ?', businessId);
+    readKnowledge(businessId: string): Knowledge {
+      const row = get<{ content: string; version: number }>('SELECT content, version FROM knowledge WHERE business_id = ?', businessId);
+      if (!row) throw new Error('Falta la guía del negocio.');
       return { version: row.version, content: JSON.parse(row.content) };
     },
-    saveKnowledge(businessId, version, content) {
+    saveKnowledge(businessId: string, version: number, content: KnowledgeContent) {
       return run('UPDATE knowledge SET content = ?, version = version + 1 WHERE business_id = ? AND version = ?',
         JSON.stringify(content), businessId, version).changes;
     },
-    seedDemo(businessId, content, conversations) {
+    seedDemo(businessId: string, content: KnowledgeContent, conversations: DemoThread[]) {
       transaction(() => {
         if (get('SELECT 1 FROM conversations WHERE business_id = ? LIMIT 1', businessId)) return;
         run('UPDATE knowledge SET content = ? WHERE business_id = ? AND version = 1', JSON.stringify(content), businessId);

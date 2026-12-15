@@ -1,11 +1,11 @@
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
+import type { Business, PortalConfig } from './types.ts';
 
-export const root = fileURLToPath(new URL('.', import.meta.url));
+const root = process.cwd();
 const demoPasswords = ['Flores-Piloto-2026!', 'Taller-Piloto-2026!'];
 
-export function loadConfig({ demo = false, env = process.env } = {}) {
+export function loadConfig({ demo = false, env = process.env } = {}): PortalConfig {
   const port = Number(env.PORT || 8787);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT inválido.');
   if (demo) return {
@@ -17,7 +17,7 @@ export function loadConfig({ demo = false, env = process.env } = {}) {
     ],
   };
 
-  function required(key) {
+  function required(key: string) {
     const value = env[key]?.trim();
     if (!value) throw new Error(`Falta ${key}.`);
     return value;
@@ -36,8 +36,8 @@ export function loadConfig({ demo = false, env = process.env } = {}) {
   const appSecret = required('META_APP_SECRET');
   const verifyToken = required('META_VERIFY_TOKEN');
   if (!/^v\d+\.\d+$/.test(graphVersion) || verifyToken.length < 24) throw new Error('Revisa META_GRAPH_VERSION y META_VERIFY_TOKEN.');
-  const businesses = ['A', 'B'].map(slot => {
-    const field = name => required(`BUSINESS_${slot}_${name}`);
+  const businesses = ['A', 'B'].map((slot): Business => {
+    const field = (name: string) => required(`BUSINESS_${slot}_${name}`);
     const business = {
       id: slot.toLowerCase(), name: field('NAME'), email: field('EMAIL').toLowerCase(), password: field('PASSWORD'),
       displayPhone: field('DISPLAY_PHONE'), wabaId: field('WABA_ID'), phoneId: field('PHONE_NUMBER_ID'), token: field('ACCESS_TOKEN'),
@@ -49,7 +49,7 @@ export function loadConfig({ demo = false, env = process.env } = {}) {
     }
     return business;
   });
-  for (const key of ['email', 'phoneId', 'password']) {
+  for (const key of ['email', 'phoneId', 'password'] as const) {
     if (businesses[0][key] === businesses[1][key]) throw new Error(`Los negocios deben tener valores distintos para ${key}.`);
   }
   if (businesses[0].displayPhone.replace(/\D/g, '') === businesses[1].displayPhone.replace(/\D/g, '')) {

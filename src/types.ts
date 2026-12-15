@@ -1,0 +1,34 @@
+export const knowledgeFields = ['services', 'terms', 'quoting', 'tone', 'humanSupport'] as const;
+export type KnowledgeField = typeof knowledgeFields[number];
+
+export interface Faq { question: string; answer: string }
+export type KnowledgeContent = Record<KnowledgeField, string> & { faqs: Faq[] };
+export interface Knowledge { content: KnowledgeContent; version: number }
+
+export interface Session { name: string; email: string; displayPhone: string; demo: boolean }
+
+export interface Contact {
+  id: string;
+  contact: string;
+  contact_name: string;
+  contact_phone: string | null;
+  contact_username: string | null;
+  last_message_at: number;
+  human_requested_at: number | null;
+}
+
+export interface ConversationSummary extends Contact { preview: string | null }
+export interface InboxPage { conversations: ConversationSummary[]; next: string | null; humanPending: number }
+
+export type SendStatus = 'sending' | 'unknown' | 'accepted' | 'sent' | 'delivered' | 'read' | 'failed';
+export interface Message {
+  id: string;
+  direction: 'in' | 'out';
+  kind: string;
+  body: string | null;
+  status: SendStatus | 'received';
+  occurred_at: number;
+}
+export interface ThreadPage { conversation: Contact; canReply: boolean; messages: Message[]; next: string | null }
+export interface ReplyInput { body: string; requestId: string }
+export interface ReplyResult { id: string; status: SendStatus }

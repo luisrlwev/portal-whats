@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { createServer } from 'node:http';
 import test from 'node:test';
-import { createPortal } from '../server.mjs';
+import { createPortal } from '../src/server/portal.ts';
 
 test('dos negocios completan atención manual y mantienen separados la conexión, el historial y la guía', async t => {
   const origin = 'https://portal.example';
@@ -14,7 +15,7 @@ test('dos negocios completan atención manual y mantienen separados la conexión
   ];
   const sent = [];
   let nextFailure;
-  const server = createPortal({ demo: false, origin, appSecret, verifyToken, graphVersion: 'v27.0', businesses, dbPath: ':memory:' }, {
+  const portal = createPortal({ demo: false, origin, appSecret, verifyToken, port: 8787, graphVersion: 'v27.0', businesses, dbPath: ':memory:' }, {
     async fetcher(url, options) {
       sent.push({ url, token: options.headers.authorization, body: JSON.parse(options.body) });
       if (nextFailure === 'timeout') {
@@ -24,6 +25,8 @@ test('dos negocios completan atención manual y mantienen separados la conexión
       return Response.json({ messages: [{ id: `fixture-out-${sent.length}` }] });
     },
   });
+  const server = createServer(portal.handle);
+  server.once('close', portal.close);
   t.after(async () => { server.close(); await once(server, 'close'); });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

@@ -1,0 +1,136 @@
+import Head from 'next/head';
+import { useCallback, useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import type { Session } from '../types.ts';
+import { ApiError, errorMessage, request, wasAborted } from '../client/api.ts';
+import { Inbox } from '../components/Inbox.tsx';
+import { KnowledgeEditor } from '../components/KnowledgeEditor.tsx';
+
+function Brand() {
+  return <div className="brand"><span className="brand-mark" aria-hidden="true">…</span> Portal WhatsApp</div>;
+}
+
+const demoAccounts = [
+  { name: 'Flor de Marea', email: 'flores@piloto.example', password: 'Flores-Piloto-2026!' },
+  { name: 'Taller Horizonte', email: 'taller@piloto.example', password: 'Taller-Piloto-2026!' },
+];
+
+function Login({ demo, notice, onLogin }: { demo: boolean; notice: string; onLogin: (session: Session) => void }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function login(email: string, password: string) {
+    setError('');
+    setBusy(true);
+    try {
+      await request('/login', 'POST', { email, password });
+      onLogin(await request<Session>('/session'));
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    void login(String(fields.get('email') ?? ''), String(fields.get('password') ?? ''));
+  }
+
+  return <main className="login-shell">
+    <section className="login-intro">
+      <Brand />
+      <h1>Atiende a tus clientes desde una sola bandeja.</h1>
+      <p>Consulta tus conversaciones y ten a la mano la información de tu negocio.</p>
+    </section>
+    <section className="login-card">
+      <h2>Iniciar sesión</h2>
+      <form onSubmit={submit}>
+        <label>Correo electrónico<input name="email" type="email" autoComplete="username" maxLength={254} required /></label>
+        <label>Contraseña<input name="password" type="password" autoComplete="current-password" maxLength={256} required /></label>
+        <button className="primary" disabled={busy}>Entrar</button>
+        {(error || notice) && <p className="error" role="alert">{error || notice}</p>}
+      </form>
+      {demo && <div className="demo-accounts"><p>Probar con una cuenta demo</p><div className="accounts">
+        {demoAccounts.map(account => <button key={account.email} className="secondary" type="button" disabled={busy}
+          onClick={() => void login(account.email, account.password)}>{account.name}</button>)}
+      </div></div>}
+    </section>
+  </main>;
+}
+
+function Workspace({ session, onEnd }: { session: Session; onEnd: (message: string) => void }) {
+  const [page, setPage] = useState<'inbox' | 'knowledge'>('inbox');
+  const [showKnowledge, setShowKnowledge] = useState(false);
+  const [error, setError] = useState('');
+  const [loggingOut, setLoggingOut] = useState(false);
+  const inbox = page === 'inbox';
+
+  const report = useCallback((failure: unknown) => {
+    if (wasAborted(failure)) return;
+    if (failure instanceof ApiError && failure.status === 401) onEnd('Tu sesión terminó. Vuelve a ingresar.');
+    else setError(errorMessage(failure));
+  }, [onEnd]);
+  const clearError = useCallback(() => setError(''), []);
+
+  async function logout() {
+    setLoggingOut(true);
+    setError('');
+    try { await request('/logout', 'POST'); onEnd(''); }
+    catch (failure) { report(failure); }
+    finally { setLoggingOut(false); }
+  }
+
+  return <div className="portal">
+    <aside className="sidebar">
+      <Brand />
+      <div className="business"><strong>{session.name}</strong><span>{session.displayPhone}</span></div>
+      <nav aria-label="Portal">
+        <button type="button" aria-current={inbox ? 'page' : undefined} onClick={() => { setPage('inbox'); clearError(); }}>Conversaciones</button>
+        <button type="button" aria-current={!inbox ? 'page' : undefined} onClick={() => { setShowKnowledge(true); setPage('knowledge'); clearError(); }}>Base de conocimiento</button>
+      </nav>
+      <div className="sidebar-footer"><span>{session.email}</span><button type="button" disabled={loggingOut} onClick={() => void logout()}>Cerrar sesión</button></div>
+    </aside>
+    <main className="workspace">
+      <div className="workspace-header">
+        <div><h1>{inbox ? 'Conversaciones' : 'Base de conocimiento'}</h1>
+          <p>{inbox ? 'Recibe y responde los mensajes de tu negocio.' : 'Consulta y actualiza la guía que usa tu equipo para responder.'}</p></div>
+        <div className="header-pills"><span className="pill manual">Atención manual</span>{session.demo && <span className="pill demo">Demo local</span>}</div>
+      </div>
+      {error && <p className="error notice" role="alert">{error}</p>}
+      <Inbox visible={inbox} demo={session.demo} report={report} clearError={clearError} />
+      {showKnowledge && <KnowledgeEditor visible={!inbox} report={report} clearError={clearError} />}
+    </main>
+  </div>;
+}
+
+export default function Home() {
+  const [ready, setReady] = useState(false);
+  const [demo, setDemo] = useState(false);
+  const [session, setSession] = useState<Session | null>(null);
+  const [notice, setNotice] = useState('');
+
+  const endSession = useCallback((message: string) => { setSession(null); setNotice(message); }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function boot() {
+      try {
+        const mode = await request<{ demo: boolean }>('/mode', 'GET', undefined, controller.signal);
+        setDemo(mode.demo);
+        setSession(await request<Session>('/session', 'GET', undefined, controller.signal));
+      } catch (error) {
+        if (!wasAborted(error) && !(error instanceof ApiError && error.status === 401)) setNotice(errorMessage(error));
+      } finally {
+        if (!controller.signal.aborted) setReady(true);
+      }
+    }
+    void boot();
+    return () => controller.abort();
+  }, []);
+
+  return <><Head><title>Portal WhatsApp</title><meta name="viewport" content="width=device-width, initial-scale=1" /></Head>
+    {ready ? session ? <Workspace key={session.email} session={session} onEnd={endSession} /> :
+      <Login demo={demo} notice={notice} onLogin={setSession} /> : <main className="empty-chat" role="status">Abriendo el portal…</main>}
+  </>;
+}

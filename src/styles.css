@@ -98,6 +98,7 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .composer textarea { min-height: 44px; max-height: 180px; }
 #reply-status { color: var(--muted); font-size: .88rem; margin-bottom: .5rem; }
 .knowledge-card { border: 1px solid var(--line); border-radius: 16px; padding: clamp(.9rem, 2.6vw, 1.8rem); background: white; max-width: 980px; }
+.knowledge-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .knowledge-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem; }
 .faq-head, .knowledge-footer, .dialog-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .55rem; }
 .faq-head { border-top: 1px solid var(--line); padding-top: 1.1rem; margin-top: 1.25rem; }

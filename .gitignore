@@ -1,3 +1,6 @@
 .env
 *.sqlite*
 node_modules/
+.next/
+.npm-cache/
+*.tsbuildinfo
