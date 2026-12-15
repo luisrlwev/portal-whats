@@ -4,6 +4,7 @@ import type { Database, Queries } from './database.ts';
 
 export const sessionLength = 8 * 60 * 60 * 1000;
 const invitationLength = 48 * 60 * 60 * 1000;
+const supportLength = 15 * 60 * 1000;
 export const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
 const randomToken = () => randomBytes(32).toString('hex');
 
@@ -29,6 +30,7 @@ export class AccountError extends Error {
 type Account = { id: string; email: string; password_hash: string | null } & (
   { role: 'member'; business_id: string } | { role: 'superadmin'; business_id: null }
 );
+type MemberAction = 'suspend' | 'reactivate' | 'delete';
 
 export const accountSchema = `
   CREATE TABLE IF NOT EXISTS @portal_migrations (id TEXT PRIMARY KEY);
@@ -46,13 +48,26 @@ export const accountSchema = `
   CREATE TABLE IF NOT EXISTS @invitations (
     token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL UNIQUE REFERENCES @accounts(id), expires_at BIGINT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS @suspended_accounts (
+    account_id TEXT PRIMARY KEY REFERENCES @accounts(id) ON DELETE CASCADE
+  );
+  CREATE TABLE IF NOT EXISTS @retired_legacy_accounts (
+    business_id TEXT PRIMARY KEY REFERENCES @businesses(id)
+  );
+  CREATE TABLE IF NOT EXISTS @support_access (
+    id TEXT PRIMARY KEY, admin_id TEXT NOT NULL REFERENCES @accounts(id), session_hash TEXT NOT NULL,
+    business_id TEXT NOT NULL REFERENCES @businesses(id), opened_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, closed_at BIGINT
+  );
 `;
 
 export function accountStore(db: Database, initialKnowledge: string) {
   const dummyHash = passwordHash(randomToken());
-  const findByEmail = (query: Queries, email: string) => query.get<Account>('SELECT * FROM @accounts WHERE email = ?', email);
+  const findByEmail = (query: Queries, email: string) => query.get<Account & { suspended: boolean | number }>(`
+    SELECT a.*, (s.account_id IS NOT NULL) AS suspended FROM @accounts a
+    LEFT JOIN @suspended_accounts s ON s.account_id = a.id WHERE a.email = ?`, email);
 
-  function canInvite(account: Account | undefined, businessId: string | null) {
+  function canInvite(account: Awaited<ReturnType<typeof findByEmail>>, businessId: string | null) {
+    if (account?.suspended && account.business_id === businessId) throw new AccountError(409, 'Reactiva la cuenta antes de generar una invitación.');
     if (account && (account.business_id !== businessId || account.password_hash)) {
       throw new AccountError(409, 'Ese correo ya pertenece a una cuenta.');
     }
@@ -73,14 +88,18 @@ export function accountStore(db: Database, initialKnowledge: string) {
     async authenticate(email: string, password: string) {
       const account = await findByEmail(db, email);
       const valid = verifyPassword(password, account?.password_hash ?? dummyHash);
-      return valid && account?.password_hash ? account : null;
+      return valid && account?.password_hash && !account.suspended ? account : null;
     },
-    async startSession(accountId: string, previousToken: string) {
+    async startSession(account: Account, previousToken: string) {
       const token = randomToken();
       const now = Date.now();
       await db.transaction(async tx => {
+        const stored = await findByEmail(tx, account.email);
+        if (stored?.id !== account.id || stored.suspended || stored.password_hash !== account.password_hash) {
+          throw new AccountError(401, 'Correo o contraseña incorrectos.');
+        }
         await tx.run('DELETE FROM @account_sessions WHERE expires_at <= ? OR token_hash = ?', now, tokenHash(previousToken));
-        await tx.run('INSERT INTO @account_sessions VALUES (?, ?, ?)', tokenHash(token), accountId, now + sessionLength);
+        await tx.run('INSERT INTO @account_sessions VALUES (?, ?, ?)', tokenHash(token), account.id, now + sessionLength);
       });
       return token;
     },
@@ -89,7 +108,8 @@ export function accountStore(db: Database, initialKnowledge: string) {
       return db.get<Pick<Account, 'id' | 'email'> & (
         { role: 'member'; business_id: string } | { role: 'superadmin'; business_id: null }
       )>(`SELECT a.id, a.email, a.role, a.business_id FROM @account_sessions s JOIN @accounts a ON a.id=s.account_id
-          WHERE s.token_hash = ? AND s.expires_at > ?`, tokenHash(token), Date.now());
+          LEFT JOIN @suspended_accounts suspended ON suspended.account_id = a.id
+          WHERE s.token_hash = ? AND s.expires_at > ? AND suspended.account_id IS NULL`, tokenHash(token), Date.now());
     },
     endSession(token: string) {
       return db.run('DELETE FROM @account_sessions WHERE token_hash = ?', tokenHash(token));
@@ -97,7 +117,8 @@ export function accountStore(db: Database, initialKnowledge: string) {
     activate(token: string, password: string) {
       return db.transaction(async tx => {
         const invite = await tx.get<{ account_id: string }>(`SELECT i.account_id FROM @invitations i
-          JOIN @accounts a ON a.id=i.account_id WHERE i.token_hash = ? AND i.expires_at > ? AND a.password_hash IS NULL`,
+          JOIN @accounts a ON a.id=i.account_id LEFT JOIN @suspended_accounts s ON s.account_id = a.id
+          WHERE i.token_hash = ? AND i.expires_at > ? AND a.password_hash IS NULL AND s.account_id IS NULL`,
         tokenHash(token), Date.now());
         if (!invite) return false;
         await tx.run('UPDATE @accounts SET password_hash = ? WHERE id = ?', passwordHash(password), invite.account_id);
@@ -112,7 +133,7 @@ export function accountStore(db: Database, initialKnowledge: string) {
         const existing = await findByEmail(tx, email);
         if (moveBusinessAccountTo) {
           if (current?.email === email) throw new AccountError(409, 'El superadministrador ya tiene una invitación. Repite el comando sin --move-business-account-to para renovarla.');
-          if (existing?.role !== 'member' || !existing.password_hash) {
+          if (existing?.role !== 'member' || !existing.password_hash || existing.suspended) {
             throw new AccountError(409, 'El correo que se quiere liberar debe pertenecer a una cuenta activa de un negocio.');
           }
           if (await findByEmail(tx, moveBusinessAccountTo) || await tx.get('SELECT 1 FROM @users WHERE email = ?', moveBusinessAccountTo)) {
@@ -145,14 +166,56 @@ export function accountStore(db: Database, initialKnowledge: string) {
         return invitePending(tx, existing, email, businessId);
       });
     },
+    changeMemberAccess(accountId: string, action: MemberAction) {
+      return db.transaction(async tx => {
+        const account = await tx.get<{ business_id: string }>("SELECT business_id FROM @accounts WHERE id = ? AND role = 'member'", accountId);
+        if (!account) {
+          if (action === 'delete') return;
+          throw new AccountError(404, 'Usuario del negocio no encontrado.');
+        }
+        if (action === 'reactivate') {
+          await tx.run('DELETE FROM @suspended_accounts WHERE account_id = ?', accountId);
+          return;
+        }
+        await tx.run('DELETE FROM @account_sessions WHERE account_id = ?', accountId);
+        await tx.run('DELETE FROM @invitations WHERE account_id = ?', accountId);
+        if (action === 'suspend') {
+          await tx.run('INSERT INTO @suspended_accounts (account_id) VALUES (?) ON CONFLICT (account_id) DO NOTHING', accountId);
+          return;
+        }
+        if (accountId === `legacy:${account.business_id}`) {
+          await tx.run('INSERT INTO @retired_legacy_accounts (business_id) VALUES (?) ON CONFLICT (business_id) DO NOTHING', account.business_id);
+          await tx.run('DELETE FROM @sessions WHERE business_id = ?', account.business_id);
+          await tx.run('DELETE FROM @users WHERE business_id = ?', account.business_id);
+        }
+        await tx.run('DELETE FROM @accounts WHERE id = ?', accountId);
+      });
+    },
+    async openSupport(adminId: string, sessionToken: string, businessId: string) {
+      const id = randomUUID();
+      const now = Date.now();
+      const expiresAt = now + supportLength;
+      await db.run('INSERT INTO @support_access (id, admin_id, session_hash, business_id, opened_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+        id, adminId, tokenHash(sessionToken), businessId, now, expiresAt);
+      return { id, expiresAt };
+    },
+    supportBusiness(id: string, sessionToken: string) {
+      return db.get<{ business_id: string }>(`SELECT business_id FROM @support_access
+        WHERE id = ? AND session_hash = ? AND closed_at IS NULL AND expires_at > ?`, id, tokenHash(sessionToken), Date.now());
+    },
+    closeSupport(id: string, sessionToken: string) {
+      return db.run('UPDATE @support_access SET closed_at = ? WHERE id = ? AND session_hash = ? AND closed_at IS NULL',
+        Date.now(), id, tokenHash(sessionToken));
+    },
     async listBusinesses() {
-      const rows = await db.all<{ id: string; name: string; account_id: string | null; email: string | null; active: boolean | number | null }>(`
-        SELECT b.id, b.name, a.id AS account_id, a.email, a.password_hash IS NOT NULL AS active
-        FROM @businesses b LEFT JOIN @accounts a ON a.business_id=b.id ORDER BY b.name,b.id,a.email`);
+      const rows = await db.all<{ id: string; name: string; account_id: string | null; email: string | null; active: boolean | number; suspended: boolean | number }>(`
+        SELECT b.id, b.name, a.id AS account_id, a.email, a.password_hash IS NOT NULL AS active, s.account_id IS NOT NULL AS suspended
+        FROM @businesses b LEFT JOIN @accounts a ON a.business_id=b.id
+        LEFT JOIN @suspended_accounts s ON s.account_id = a.id ORDER BY b.name,b.id,a.email`);
       const businesses = new Map<string, AdminBusiness>();
       for (const row of rows) {
         const business = businesses.get(row.id) ?? { id: row.id, name: row.name, members: [] as AdminMember[] };
-        if (row.account_id && row.email) business.members.push({ id: row.account_id, email: row.email, active: Boolean(row.active) });
+        if (row.account_id && row.email) business.members.push({ id: row.account_id, email: row.email, active: Boolean(row.active && !row.suspended), suspended: Boolean(row.suspended) });
         businesses.set(row.id, business);
       }
       return [...businesses.values()];

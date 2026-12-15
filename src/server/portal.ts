@@ -11,6 +11,7 @@ import { createWhatsApp, HttpError, matchesSecret, validSignature } from './what
 
 const cookieName = 'portal_whats_session';
 const maxWebhookBytes = 2 * 1024 * 1024;
+const supportRoute = /^\/api\/admin\/support\/([a-f0-9-]{36})(\/close|\/knowledge|\/conversations(?:\/[a-f0-9-]{36})?)$/;
 
 function json(res: ServerResponse, value: unknown, status = 200) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
@@ -103,7 +104,7 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
     res.setHeader('cache-control', 'no-store');
     try {
       const url = new URL(req.url ?? '/', config.origin);
-      const { pathname } = url;
+      let { pathname } = url;
       const method = req.method;
       if (!config.demo && pathname === '/api/whatsapp/webhook') {
         if (!config.meta) throw new HttpError(503, 'La conexión con Meta está pendiente.');
@@ -135,7 +136,7 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
         const password = typeof input.password === 'string' ? input.password : '';
         const account = email && password.length <= 256 && await store.accounts.authenticate(email, password);
         if (!account) throw new HttpError(401, 'Correo o contraseña incorrectos.');
-        setCookie(res, await store.accounts.startSession(account.id, token), sessionLength / 1000);
+        setCookie(res, await store.accounts.startSession(account, token), sessionLength / 1000);
         return json(res, { ok: true });
       }
       if (method === 'POST' && pathname === '/api/logout') {
@@ -155,10 +156,27 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
 
       const account = await store.accounts.session(token);
       if (!account) throw new HttpError(401, 'Inicia sesión para continuar.');
+      let businessId = account.business_id;
 
       if (pathname.startsWith('/api/admin/')) {
         if (account.role !== 'superadmin') throw new HttpError(403, 'Solo el superadministrador tiene acceso.');
         if (pathname === '/api/admin/businesses' && method === 'GET') return json(res, await store.accounts.listBusinesses());
+        if (pathname === '/api/admin/member-access' && method === 'POST') {
+          const { accountId, action } = objectFields(parseJson(await rawBody(req, 4000)));
+          if (typeof accountId !== 'string' || !/^(?:legacy:[ab]|[a-f0-9-]{36})$/.test(accountId) ||
+              (action !== 'suspend' && action !== 'reactivate' && action !== 'delete')) throw new HttpError(400, 'Revisa la cuenta y la acción.');
+          await store.accounts.changeMemberAccess(accountId, action);
+          return json(res, { ok: true });
+        }
+        if (pathname === '/api/admin/support' && method === 'POST') {
+          const { businessId: target } = objectFields(parseJson(await rawBody(req, 4000)));
+          if (typeof target !== 'string' || !/^(?:[ab]|[a-f0-9-]{36})$/.test(target)) throw new HttpError(400, 'Selecciona un negocio.');
+          const business = await store.business(target);
+          if (!business) throw new HttpError(404, 'Negocio no encontrado.');
+          const support = await store.accounts.openSupport(account.id, token, target);
+          const { name, displayPhone } = business;
+          return json(res, { ...support, name, displayPhone, email: account.email, demo: config.demo, connected: isConnected(target) }, 201);
+        }
         if (method === 'POST' && (pathname === '/api/admin/businesses' || pathname === '/api/admin/invitations')) {
           const input = objectFields(parseJson(await rawBody(req, 4000)));
           const email = normalizeEmail(input.email);
@@ -175,19 +193,30 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
           }
           return json(res, { url: `${config.origin}/invitacion#${invitation.token}`, expiresAt: invitation.expiresAt }, 201);
         }
-        throw new HttpError(404, 'Ruta no encontrada.');
+        const support = pathname.match(supportRoute);
+        if (!support) throw new HttpError(404, 'Ruta no encontrada.');
+        const [, id, path] = support;
+        if (method === 'POST' && path === '/close') {
+          await store.accounts.closeSupport(id, token);
+          return json(res, { ok: true });
+        }
+        if (method !== 'GET' || path === '/close') throw new HttpError(405, 'El acceso de soporte es de solo lectura.');
+        const grant = await store.accounts.supportBusiness(id, token);
+        if (!grant) throw new HttpError(410, 'El acceso de soporte terminó.');
+        businessId = grant.business_id;
+        pathname = `/api${path}`;
       }
 
-      if (account.role === 'superadmin') {
+      if (!businessId) {
         if (method === 'GET' && pathname === '/api/session') return json(res, { role: 'superadmin', email: account.email });
         throw new HttpError(403, 'Esta ruta requiere una cuenta de negocio.');
       }
-      const business = await store.business(account.business_id);
+      const business = await store.business(businessId);
       if (!business) throw new HttpError(401, 'Inicia sesión para continuar.');
       const connection = connections.get(business.id);
       if (method === 'GET' && pathname === '/api/session') {
         const { name, displayPhone } = business;
-        return json(res, { name, email: account.email, displayPhone, demo: config.demo, connected: Boolean(connection && (config.demo || (connection.token && config.meta))) });
+        return json(res, { name, email: account.email, displayPhone, demo: config.demo, connected: isConnected(business.id) });
       }
       if (method === 'GET' && pathname === '/api/conversations') {
         return json(res, await whatsapp.inbox(business.id, url.searchParams.get('before'), url.searchParams.get('pending') === '1'));
@@ -195,7 +224,10 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
       const conversation = pathname.match(/^\/api\/conversations\/([a-f0-9-]{36})(\/messages|\/simulate)?$/);
       if (conversation) {
         const [, id, action] = conversation;
-        if (method === 'GET' && !action) return json(res, await whatsapp.thread(business.id, id, url.searchParams.get('before')));
+        if (method === 'GET' && !action) {
+          const thread = await whatsapp.thread(business.id, id, url.searchParams.get('before'));
+          return json(res, account.role === 'superadmin' ? { ...thread, canReply: false } : thread);
+        }
         if (method === 'POST' && action === '/messages') return json(res, await whatsapp.send(connection ?? { id: business.id, phoneId: '' }, id, parseJson(await rawBody(req))));
         if (method === 'POST' && action === '/simulate' && config.demo) {
           await whatsapp.simulate(business.id, id, objectFields(parseJson(await rawBody(req))).body);
@@ -218,6 +250,10 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
       console.error('Error del portal:', error instanceof Error ? error.name : 'Desconocido');
       return json(res, { error: 'El portal no pudo completar la solicitud.' }, 500);
     }
+  }
+  function isConnected(businessId: string) {
+    const connection = connections.get(businessId);
+    return Boolean(connection && (config.demo || (connection.token && config.meta)));
   }
   return { handle, close: store.close };
 }

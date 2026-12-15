@@ -29,10 +29,10 @@ function mergeById<T extends { id: string }>(first: T[], second: T[]) {
   return [...new Map([...first, ...second].map(row => [row.id, row])).values()];
 }
 
-interface SharedProps { visible: boolean; demo: boolean; report: (error: unknown) => void; clearError: () => void }
+interface SharedProps { visible: boolean; demo: boolean; scope: string; report: (error: unknown) => void; clearError: () => void }
 type LoadedThread = ThreadPage & { expanded?: boolean };
 
-export function Inbox({ visible, demo, report, clearError }: SharedProps) {
+export function Inbox({ visible, demo, scope, report, clearError }: SharedProps) {
   const [pending, setPending] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const [list, setList] = useState<InboxPage | null>(null);
@@ -48,7 +48,7 @@ export function Inbox({ visible, demo, report, clearError }: SharedProps) {
     function page(cursor: string | null) {
       const query = new URLSearchParams({ pending: pending ? '1' : '0' });
       if (cursor) query.set('before', cursor);
-      return request<InboxPage>(`/conversations?${query}`, 'GET', undefined, signal);
+      return request<InboxPage>(`${scope}/conversations?${query}`, 'GET', undefined, signal);
     }
     try {
       const fresh = await page(before);
@@ -71,7 +71,7 @@ export function Inbox({ visible, demo, report, clearError }: SharedProps) {
     } catch (failure) {
       if (sequence === listSequence.current && !signal?.aborted) report(failure);
     }
-  }, [pending, report]);
+  }, [pending, report, scope]);
 
   useEffect(() => {
     if (!visible) return;
@@ -124,7 +124,7 @@ export function Inbox({ visible, demo, report, clearError }: SharedProps) {
       {list?.next && <button type="button" className="secondary more" disabled={paging} onClick={() => void more()}>Cargar más</button>}
     </div>
     <div className="chat">
-      {active ? <Chat key={active} id={active} visible={visible} demo={demo} report={report} clearError={clearError} refreshInbox={refresh}
+      {active ? <Chat key={active} id={active} visible={visible} demo={demo} scope={scope} report={report} clearError={clearError} refreshInbox={refresh}
         onBack={() => { setActive(null); window.requestAnimationFrame(() => allFilter.current?.focus()); }} /> :
         <div className="empty-chat">Selecciona una conversación.</div>}
     </div>
@@ -133,8 +133,8 @@ export function Inbox({ visible, demo, report, clearError }: SharedProps) {
 
 interface ChatProps extends SharedProps { id: string; onBack: () => void; refreshInbox: () => Promise<void> }
 
-function Chat({ id, visible, demo, onBack, report, clearError, refreshInbox }: ChatProps) {
-  const path = `/conversations/${id}`;
+function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInbox }: ChatProps) {
+  const path = `${scope}/conversations/${id}`;
   const [thread, setThread] = useState<LoadedThread | null>(null);
   const [reply, setReply] = useState('');
   const [replyStatus, setReplyStatus] = useState('');
@@ -251,7 +251,7 @@ function Chat({ id, visible, demo, onBack, report, clearError, refreshInbox }: C
       {next && <button type="button" className="secondary more" disabled={paging || sending} onClick={() => void more()}>Ver anteriores</button>}
       <div id="message-list">{messages.map(message => <ChatMessage key={message.id} message={message} />)}</div>
     </div>
-    <form className="composer" onSubmit={send}>
+    {!scope && <form className="composer" onSubmit={send}>
       {note && <p id="reply-status" role="status">{note}</p>}
       <div className="reply-row">
         <label className="sr-only" htmlFor="reply">Tu respuesta</label>
@@ -259,7 +259,7 @@ function Chat({ id, visible, demo, onBack, report, clearError, refreshInbox }: C
           onChange={event => setReply(event.target.value)} disabled={!canReply} readOnly={sending} />
         <button className="primary" disabled={!canReply || sending || paging}>Enviar</button>
       </div>
-    </form>
+    </form>}
     {demo && <dialog ref={dialog}>
       <form onSubmit={simulate}>
         <h2>Simular mensaje entrante</h2>

@@ -2,17 +2,18 @@ import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ApiError, errorMessage, request, wasAborted } from '../client/api.ts';
 import { knowledgeBusinessNameLimit } from '../types.ts';
-import type { AdminBusiness, AdminSession, Invitation } from '../types.ts';
+import type { AdminBusiness, AdminMember, AdminSession, Invitation, SupportAccess } from '../types.ts';
 
-interface Props { session: AdminSession; onEnd: (message: string) => void }
+interface Props { session: AdminSession; onEnd: (message: string) => void; onSupport: (access: SupportAccess) => void }
 
-export function Administration({ session, onEnd }: Props) {
+export function Administration({ session, onEnd, onSupport }: Props) {
   const [businesses, setBusinesses] = useState<AdminBusiness[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [copyStatus, setCopyStatus] = useState('');
+  const [accessStatus, setAccessStatus] = useState('');
 
   const report = useCallback((failure: unknown) => {
     if (wasAborted(failure)) return;
@@ -59,6 +60,29 @@ export function Administration({ session, onEnd }: Props) {
     }
   }
 
+  async function changeAccess(member: AdminMember, action: 'suspend' | 'reactivate' | 'delete') {
+    if (busy || (action === 'delete' && !window.confirm(`¿Borrar la cuenta de ${member.email}? Se eliminará su acceso. Las conversaciones y la guía seguirán en el negocio.`))) return;
+    setBusy(true);
+    setError('');
+    setAccessStatus('');
+    setInvitation(null);
+    try {
+      await request('/admin/member-access', 'POST', { accountId: member.id, action });
+      setBusinesses(await request<AdminBusiness[]>('/admin/businesses'));
+      setAccessStatus({ suspend: 'Cuenta suspendida.', reactivate: 'Cuenta reactivada. Si la cuenta estaba pendiente de activación, genera una nueva invitación.', delete: 'Cuenta borrada.' }[action]);
+    } catch (failure) { report(failure); }
+    finally { setBusy(false); }
+  }
+
+  async function openSupport(businessId: string) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try { onSupport(await request<SupportAccess>('/admin/support', 'POST', { businessId })); }
+    catch (failure) { report(failure); }
+    finally { setBusy(false); }
+  }
+
   async function logout() {
     setBusy(true);
     try { await request('/logout', 'POST'); onEnd(''); }
@@ -101,11 +125,21 @@ export function Administration({ session, onEnd }: Props) {
       </section>}
       <section className="admin-card admin-invitation" aria-label="Negocios registrados">
         <h2>Negocios registrados</h2>
+        {accessStatus && <p role="status">{accessStatus}</p>}
         {!loaded ? <p>{error ? 'No se pudo cargar la lista.' : 'Cargando lista…'}</p> : !businesses.length ? <p>Aún no hay negocios registrados.</p> :
           <ul className="admin-directory">{businesses.map(business => <li key={business.id}>
-            <h3>{business.name}</h3>
-            <ul>{business.members.map(member => <li key={member.id}><span>{member.email}</span>
-              <span className={`pill ${member.active ? 'manual' : 'demo'}`}>{member.active ? 'Activo' : 'Invitado'}</span></li>)}</ul>
+            <div className="admin-business-header"><h3>{business.name}</h3>
+              <button className="secondary" type="button" disabled={busy} onClick={() => void openSupport(business.id)} aria-label={`Abrir soporte para ${business.name}`}>Abrir soporte</button></div>
+            {business.members.length ? <ul>{business.members.map(member => <li key={member.id}>
+              <div className="admin-member-email"><span>{member.email}</span>
+                <span className={`pill ${member.active ? 'manual' : 'demo'}`}>{member.suspended ? 'Suspendido' : member.active ? 'Activo' : 'Invitado'}</span></div>
+              <div className="admin-member-actions">
+                <button className="secondary" type="button" disabled={busy} aria-label={`${member.suspended ? 'Reactivar' : 'Suspender'} a ${member.email}`}
+                  onClick={() => void changeAccess(member, member.suspended ? 'reactivate' : 'suspend')}>{member.suspended ? 'Reactivar' : 'Suspender'}</button>
+                <button className="secondary danger" type="button" disabled={busy} aria-label={`Borrar a ${member.email}`}
+                  onClick={() => void changeAccess(member, 'delete')}>Borrar</button>
+              </div>
+            </li>)}</ul> : <p>Sin usuarios.</p>}
           </li>)}</ul>}
       </section>
     </main>

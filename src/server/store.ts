@@ -103,6 +103,8 @@ export async function openStore(config: PortalConfig) {
           throw new PortalSetupError(`Los identificadores de WhatsApp del negocio ${slot} no coinciden con los guardados.`);
         }
         await run('UPDATE @businesses SET name = ?, display_phone = ? WHERE id = ?', business.name, business.displayPhone, business.id);
+        await run('INSERT INTO @knowledge VALUES (?, ?, 1) ON CONFLICT (business_id) DO NOTHING', business.id, JSON.stringify(blankKnowledge()));
+        if (await get('SELECT 1 FROM @retired_legacy_accounts WHERE business_id = ?', business.id)) continue;
         const accountId = `legacy:${business.id}`;
         const user = await get<{ email: string; password_hash: string }>('SELECT email, password_hash FROM @accounts WHERE id = ?', accountId);
         // In PostgreSQL, environment credentials seed the account once. The stored login may change later.
@@ -112,7 +114,6 @@ export async function openStore(config: PortalConfig) {
           accountId, business.id, business.email, passwordHash(business.password));
           await run('DELETE FROM @account_sessions WHERE account_id = ?', accountId);
         }
-        await run('INSERT INTO @knowledge VALUES (?, ?, 1) ON CONFLICT (business_id) DO NOTHING', business.id, JSON.stringify(blankKnowledge()));
       }
     });
   } catch (error) {

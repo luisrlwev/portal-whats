@@ -1,7 +1,7 @@
 import Head from 'next/head';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { PortalSession, Session } from '../types.ts';
+import type { PortalSession, Session, SupportAccess } from '../types.ts';
 import { ApiError, errorMessage, request, wasAborted } from '../client/api.ts';
 import { Inbox } from '../components/Inbox.tsx';
 import { KnowledgeEditor } from '../components/KnowledgeEditor.tsx';
@@ -64,24 +64,37 @@ function Login({ demo, notice, onAttempt, onLogin }: { demo: boolean; notice: st
   </main>;
 }
 
-function Workspace({ session, onEnd }: { session: Session; onEnd: (message: string) => void }) {
+function Workspace({ session, onEnd, onSupportEnd }: { session: Session | SupportAccess; onEnd: (message: string) => void; onSupportEnd: () => void }) {
   const [page, setPage] = useState<'inbox' | 'knowledge'>('inbox');
   const [showKnowledge, setShowKnowledge] = useState(false);
   const [error, setError] = useState('');
   const [loggingOut, setLoggingOut] = useState(false);
   const inbox = page === 'inbox';
+  const support = 'id' in session ? session : null;
+  const scope = support ? `/admin/support/${support.id}` : '';
+  const expiresAt = support?.expiresAt;
+
+  useEffect(() => {
+    if (!expiresAt) return;
+    const timer = window.setTimeout(onSupportEnd, Math.max(0, expiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [expiresAt, onSupportEnd]);
 
   const report = useCallback((failure: unknown) => {
     if (wasAborted(failure)) return;
     if (failure instanceof ApiError && failure.status === 401) onEnd('Tu sesión terminó. Vuelve a ingresar.');
+    else if (scope && failure instanceof ApiError && failure.status === 410) onSupportEnd();
     else setError(errorMessage(failure));
-  }, [onEnd]);
+  }, [onEnd, onSupportEnd, scope]);
   const clearError = useCallback(() => setError(''), []);
 
   async function logout() {
     setLoggingOut(true);
     setError('');
-    try { await request('/logout', 'POST'); onEnd(''); }
+    try {
+      if (scope) { await request(`${scope}/close`, 'POST'); onSupportEnd(); }
+      else { await request('/logout', 'POST'); onEnd(''); }
+    }
     catch (failure) { report(failure); }
     finally { setLoggingOut(false); }
   }
@@ -94,18 +107,19 @@ function Workspace({ session, onEnd }: { session: Session; onEnd: (message: stri
         <button type="button" aria-current={inbox ? 'page' : undefined} onClick={() => { setPage('inbox'); clearError(); }}>Conversaciones</button>
         <button type="button" aria-current={!inbox ? 'page' : undefined} onClick={() => { setShowKnowledge(true); setPage('knowledge'); clearError(); }}>Base de conocimiento</button>
       </nav>
-      <div className="sidebar-footer"><span>{session.email}</span><button type="button" disabled={loggingOut} onClick={() => void logout()}>Cerrar sesión</button></div>
+      <div className="sidebar-footer"><span>{session.email}</span><button type="button" disabled={loggingOut} onClick={() => void logout()}>{support ? 'Volver a administración' : 'Cerrar sesión'}</button></div>
     </aside>
     <main className="workspace">
       <div className="workspace-header">
         <div><h1>{inbox ? 'Conversaciones' : 'Base de conocimiento'}</h1>
-          <p>{inbox ? 'Recibe y responde los mensajes de tu negocio.' : 'Consulta y actualiza la guía que usa tu equipo para responder.'}</p></div>
-        <div className="header-pills"><span className="pill manual">Atención manual</span>{session.demo && <span className="pill demo">Demo local</span>}</div>
+          {support ? <p>Estás consultando {session.name}. El acceso dura hasta 15 minutos.</p> :
+            <p>{inbox ? 'Recibe y responde los mensajes de tu negocio.' : 'Consulta y actualiza la guía que usa tu equipo para responder.'}</p>}</div>
+        <div className="header-pills">{support ? <span className="pill demo">Soporte · Solo lectura</span> : <span className="pill manual">Atención manual</span>}{session.demo && <span className="pill demo">Demo local</span>}</div>
       </div>
       {error && <p className="error notice" role="alert">{error}</p>}
-      {inbox && !session.connected && <p className="notice" role="status">WhatsApp está pendiente de conexión. Ya puedes editar la base de conocimiento de tu negocio.</p>}
-      <Inbox visible={inbox} demo={session.demo} report={report} clearError={clearError} />
-      {showKnowledge && <KnowledgeEditor visible={!inbox} report={report} clearError={clearError} />}
+      {inbox && !session.connected && <p className="notice" role="status">WhatsApp está pendiente de conexión.{!support && ' Ya puedes editar la base de conocimiento de tu negocio.'}</p>}
+      <Inbox visible={inbox} demo={session.demo && !support} scope={scope} report={report} clearError={clearError} />
+      {showKnowledge && <KnowledgeEditor visible={!inbox} scope={scope} report={report} clearError={clearError} />}
     </main>
   </div>;
 }
@@ -113,10 +127,12 @@ function Workspace({ session, onEnd }: { session: Session; onEnd: (message: stri
 export default function Home() {
   const [demo, setDemo] = useState(false);
   const [session, setSession] = useState<PortalSession | null>(null);
+  const [support, setSupport] = useState<SupportAccess | null>(null);
   const [notice, setNotice] = useState('');
   const initialSession = useRef<AbortController | null>(null);
 
-  const endSession = useCallback((message: string) => { setSession(null); setNotice(message); }, []);
+  const endSupport = useCallback(() => setSupport(null), []);
+  const endSession = useCallback((message: string) => { setSupport(null); setSession(null); setNotice(message); }, []);
   useEffect(() => {
     const mode = new AbortController();
     const sessionCheck = new AbortController();
@@ -135,9 +151,10 @@ export default function Home() {
     return () => { mode.abort(); sessionCheck.abort(); };
   }, []);
 
+  const workspace = support ?? (session && !('role' in session) ? session : null);
   return <><Head><title>Portal WhatsApp</title><meta name="viewport" content="width=device-width, initial-scale=1" /></Head>
-    {session ? ('role' in session ? <Administration key={session.email} session={session} onEnd={endSession} /> :
-      <Workspace key={session.email} session={session} onEnd={endSession} />) :
+    {workspace ? <Workspace key={support?.id ?? workspace.email} session={workspace} onEnd={endSession} onSupportEnd={endSupport} /> :
+      session && 'role' in session ? <Administration key={session.email} session={session} onEnd={endSession} onSupport={setSupport} /> :
       <Login demo={demo} notice={notice} onAttempt={() => { initialSession.current?.abort(); setNotice(''); }} onLogin={setSession} />}
   </>;
 }

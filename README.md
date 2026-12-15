@@ -33,6 +33,10 @@ Desde `C:\xampp\htdocs\portal-whats`, ejecuta `npm.cmd ci` y luego `npm.cmd run 
 
 Para practicar en la demo local, usa `node --experimental-strip-types scripts/bootstrap-admin.mjs admin@demo.example --demo` con la demo en ejecución.
 
+En **Negocios y usuarios**, puedes suspender una cuenta para cerrar sus sesiones y detener su acceso, o reactivarla para que vuelva a iniciar sesión. Si suspendes una invitación pendiente, genera otra después de reactivar la cuenta. **Borrar** elimina el acceso del usuario después de confirmarlo. La bandeja y la base de conocimiento siguen disponibles en el negocio.
+
+Usa **Abrir soporte** cuando necesites consultar las conversaciones o la base de conocimiento de un negocio. La vista es de solo lectura, dura hasta 15 minutos y registra el acceso con la identidad del superadministrador. Usa **Volver a administración** para terminar el acceso.
+
 Si el correo del primer superadministrador ya pertenece a una cuenta activa de un negocio, despliega primero esta revisión en Production. Luego ejecuta el comando con `--move-business-account-to` y un correo libre para el negocio.
 
 ```powershell

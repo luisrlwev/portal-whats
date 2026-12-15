@@ -122,4 +122,68 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
   const { cookie: teammate } = await request('/login', { method: 'POST', body: { email: second.email, password } });
   assert.equal((await request('/knowledge', { cookie: teammate })).data.content.services, 'Consulta privada');
   assert.equal((await request('/knowledge', { cookie: `portal_whats_session=${legacyToken}` })).data.content.services, 'Guía a');
+
+  const customerAccount = business.members[0];
+  async function changeAccess(accountId, action, cookie = admin, status = 200) {
+    return request('/admin/member-access', { cookie, method: 'POST', body: { accountId, action }, status });
+  }
+  await changeAccess(customerAccount.id, 'suspend', teammate, 403);
+  await changeAccess(customerAccount.id, 'suspend');
+  await request('/session', { cookie: customer, status: 401 });
+  await request('/login', { method: 'POST', body: { email: firstEmail, password }, status: 401 });
+  const afterSuspension = (await request('/admin/businesses', { cookie: admin })).data.find(item => item.id === business.id);
+  assert.equal(afterSuspension.members.find(member => member.id === customerAccount.id).suspended, true);
+  assert.equal((await request('/knowledge', { cookie: teammate })).data.content.services, 'Consulta privada');
+  await changeAccess(customerAccount.id, 'reactivate');
+  await request('/session', { cookie: customer, status: 401 });
+  await request('/login', { method: 'POST', body: { email: firstEmail, password } });
+
+  const pendingEmail = { businessId: business.id, email: 'pendiente@example.com' };
+  const pending = (await request('/admin/invitations', { cookie: admin, method: 'POST', body: pendingEmail, status: 201 })).data;
+  const afterInvite = (await request('/admin/businesses', { cookie: admin })).data.find(item => item.id === business.id);
+  const pendingId = afterInvite.members.find(member => member.email === pendingEmail.email).id;
+  await changeAccess(pendingId, 'suspend');
+  await request('/admin/invitations', { cookie: admin, method: 'POST', body: pendingEmail, status: 409 });
+  await request('/invitations/accept', { method: 'POST', body: { token: new URL(pending.url).hash.slice(1), password }, status: 404 });
+  await changeAccess(pendingId, 'reactivate');
+  const renewed = (await request('/admin/invitations', { cookie: admin, method: 'POST', body: pendingEmail, status: 201 })).data;
+  await changeAccess(pendingId, 'delete');
+  await request('/invitations/accept', { method: 'POST', body: { token: new URL(renewed.url).hash.slice(1), password }, status: 404 });
+
+  const legacyB = directory.find(item => item.id === 'b');
+  const { cookie: memberB } = await request('/login', { method: 'POST', body: { email: newBusinessEmail, password: movedBusiness.password } });
+  await changeAccess(legacyB.members[0].id, 'delete');
+  await request('/session', { cookie: memberB, status: 401 });
+  const restarted = await openStore(config);
+  try {
+    assert.equal(await restarted.accounts.authenticate(newBusinessEmail, movedBusiness.password), null);
+    assert.equal(await restarted.accounts.authenticate(adminEmail, movedBusiness.password), null);
+    assert.equal((await restarted.accounts.listBusinesses()).find(item => item.id === 'b').members.length, 0);
+  } finally { await restarted.close(); }
+
+  const startSupport = (businessId, cookie = admin, status = 201) => request('/admin/support', { cookie, method: 'POST', body: { businessId }, status });
+  await startSupport('b', teammate, 403);
+  const { data: support } = await startSupport('b');
+  const supportPath = `/admin/support/${support.id}`;
+  assert.equal(support.name, movedBusiness.name);
+  assert.equal((await request(`${supportPath}/knowledge`, { cookie: admin })).data.content.services, 'Guía b');
+  const { data: { conversations: [conversation] } } = await request(`${supportPath}/conversations`, { cookie: admin });
+  const { data: thread } = await request(`${supportPath}/conversations/${conversation.id}`, { cookie: admin });
+  assert.equal(thread.messages[0].body, 'Mensaje del negocio B');
+  assert.equal(thread.canReply, false);
+  await request(`${supportPath}/knowledge`, { cookie: admin, method: 'PUT', body: guide, status: 405 });
+  await request(`${supportPath}/conversations/${conversation.id}/messages`, { cookie: admin, method: 'POST', body: { body: 'Prueba' }, status: 404 });
+  await request(`${supportPath}/knowledge`, { cookie: teammate, status: 403 });
+  const { cookie: otherAdminSession } = await request('/login', { method: 'POST', body: { email: adminEmail, password } });
+  await request(`${supportPath}/knowledge`, { cookie: otherAdminSession, status: 410 });
+  const { data: supportA } = await startSupport('a');
+  await request(`/admin/support/${supportA.id}/conversations/${conversation.id}`, { cookie: admin, status: 404 });
+  await request(`${supportPath}/close`, { cookie: admin, method: 'POST', body: {} });
+  await request(`${supportPath}/knowledge`, { cookie: admin, status: 410 });
+  const audit = await openDatabase(database);
+  try {
+    assert.ok((await audit.get('SELECT closed_at FROM @support_access WHERE id = ?', support.id)).closed_at);
+    await audit.run('UPDATE @support_access SET expires_at = ? WHERE id = ?', Date.now() - 1, supportA.id);
+  } finally { await audit.close(); }
+  await request(`/admin/support/${supportA.id}/knowledge`, { cookie: admin, status: 410 });
 });
