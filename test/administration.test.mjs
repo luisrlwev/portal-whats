@@ -85,6 +85,7 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
 
   const legacySession = await request('/session', { cookie: `portal_whats_session=${legacyToken}` });
   assert.equal(legacySession.data.name, config.businesses[0].name);
+  assert.equal(legacySession.data.businessRole, 'owner');
   await request('/login', { method: 'POST', body: { email: adminEmail, password: movedBusiness.password }, status: 401 });
   for (const business of config.businesses) {
     const email = business === movedBusiness ? newBusinessEmail : business.email;
@@ -112,7 +113,9 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
   const firstToken = new URL(invitation.url).hash.slice(1);
   await request('/invitations/accept', { method: 'POST', body: { token: firstToken, password } });
   const { cookie: customer } = await request('/login', { method: 'POST', body: { email: firstEmail, password } });
-  assert.equal((await request('/session', { cookie: customer })).data.name, 'Consultorio Costa');
+  const { data: customerSession } = await request('/session', { cookie: customer });
+  assert.equal(customerSession.name, 'Consultorio Costa');
+  assert.equal(customerSession.businessRole, 'owner');
   assert.equal((await request('/conversations', { cookie: customer })).data.conversations.length, 0);
   const { data: guide } = await request('/knowledge', { cookie: customer });
   assert.equal(guide.content.businessName, 'Consultorio Costa');
@@ -194,4 +197,36 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
     await audit.run('UPDATE @support_access SET expires_at = ? WHERE id = ?', Date.now() - 1, supportA.id);
   } finally { await audit.close(); }
   await request(`/admin/support/${supportA.id}/knowledge`, { cookie: admin, status: 410 });
+
+  const { cookie: owner } = await request('/login', { method: 'POST', body: { email: firstEmail, password } });
+  const { data: team } = await request('/team/businesses', { cookie: owner });
+  assert.deepEqual(team.map(item => item.id), [business.id]);
+  const collaboratorId = team[0].members.find(member => member.email === second.email).id;
+  const { data: otherTeam } = await request('/team/businesses', { cookie: `portal_whats_session=${legacyToken}` });
+  assert.deepEqual(otherTeam.map(item => item.id), ['a']);
+  const replacementEmail = 'equipo-nuevo@example.com';
+  const edit = { accountId: collaboratorId, email: replacementEmail };
+  await request('/team/member-edit', { cookie: `portal_whats_session=${legacyToken}`, method: 'POST', body: edit, status: 404 });
+  await request('/team/member-access', { cookie: teammate, method: 'POST', body: { accountId: collaboratorId, action: 'delete' }, status: 403 });
+  await request('/team/member-access', { cookie: owner, method: 'POST', body: { accountId: customerAccount.id, action: 'delete' }, status: 404 });
+  const { data: edited } = await request('/team/member-edit', { cookie: owner, method: 'POST', body: edit });
+  await request('/knowledge', { cookie: teammate, status: 401 });
+  await request('/login', { method: 'POST', body: { email: replacementEmail, password }, status: 401 });
+  await request('/invitations/accept', { method: 'POST', body: { token: new URL(edited.invitation.url).hash.slice(1), password } });
+  const { cookie: newCollaborator } = await request('/login', { method: 'POST', body: { email: replacementEmail, password } });
+  assert.equal((await request('/session', { cookie: newCollaborator })).data.businessRole, 'collaborator');
+  await request('/admin/member-owner', { cookie: admin, method: 'POST', body: { accountId: collaboratorId }, status: 409 });
+  await request('/team/member-access', { cookie: owner, method: 'POST', body: { accountId: collaboratorId, action: 'delete' } });
+  await request('/knowledge', { cookie: newCollaborator, status: 401 });
+  assert.equal((await request('/knowledge', { cookie: owner })).data.content.services, 'Consulta privada');
+
+  const { data: candidateInvite } = await request('/admin/invitations', { cookie: admin, method: 'POST', body: { businessId: 'b', email: 'reemplazo@example.com' }, status: 201 });
+  const { data: candidates } = await request('/admin/businesses', { cookie: admin });
+  const candidateId = candidates.find(item => item.id === 'b').members[0].id;
+  const { data: candidateEdit } = await request('/admin/member-edit', { cookie: admin, method: 'POST', body: { accountId: candidateId, email: 'dueno-nuevo@example.com' } });
+  await request('/invitations/accept', { method: 'POST', body: { token: new URL(candidateInvite.url).hash.slice(1), password }, status: 404 });
+  await request('/admin/member-owner', { cookie: admin, method: 'POST', body: { accountId: candidateId } });
+  await request('/invitations/accept', { method: 'POST', body: { token: new URL(candidateEdit.invitation.url).hash.slice(1), password } });
+  const { cookie: replacementOwner } = await request('/login', { method: 'POST', body: { email: 'dueno-nuevo@example.com', password } });
+  assert.equal((await request('/session', { cookie: replacementOwner })).data.businessRole, 'owner');
 });

@@ -110,6 +110,9 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .admin-directory h3 { margin: 0; overflow-wrap: anywhere; }
 .admin-business-header, .admin-directory ul li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .4rem 0; }
 .admin-member-email, .admin-member-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; overflow-wrap: anywhere; }
+.admin-member-edit { flex: 1 0 100%; display: grid; gap: .55rem; padding: .8rem; border-radius: 10px; background: var(--paper); }
+.faq-add { display: grid; gap: .8rem; margin-top: 1rem; }
+.faq-add .knowledge-footer { margin-top: 0; }
 .danger { color: #842d27; }
 .danger:not(:disabled):hover { background: #fff0ed; }
 .invitation-shell { min-height: 100vh; display: grid; place-items: center; padding: 1rem; }

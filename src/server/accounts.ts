@@ -31,6 +31,7 @@ type Account = { id: string; email: string; password_hash: string | null } & (
   { role: 'member'; business_id: string } | { role: 'superadmin'; business_id: null }
 );
 type MemberAction = 'suspend' | 'reactivate' | 'delete';
+type Owner = { id: string; businessId: string };
 
 export const accountSchema = `
   CREATE TABLE IF NOT EXISTS @portal_migrations (id TEXT PRIMARY KEY);
@@ -50,6 +51,10 @@ export const accountSchema = `
   );
   CREATE TABLE IF NOT EXISTS @suspended_accounts (
     account_id TEXT PRIMARY KEY REFERENCES @accounts(id) ON DELETE CASCADE
+  );
+  CREATE TABLE IF NOT EXISTS @business_owners (
+    business_id TEXT PRIMARY KEY REFERENCES @businesses(id),
+    account_id TEXT NOT NULL UNIQUE REFERENCES @accounts(id) ON DELETE CASCADE
   );
   CREATE TABLE IF NOT EXISTS @retired_legacy_accounts (
     business_id TEXT PRIMARY KEY REFERENCES @businesses(id)
@@ -81,7 +86,24 @@ export function accountStore(db: Database, initialKnowledge: string) {
     const expiresAt = Date.now() + invitationLength;
     await tx.run('INSERT INTO @invitations VALUES (?,?,?) ON CONFLICT (account_id) DO UPDATE SET token_hash=excluded.token_hash, expires_at=excluded.expires_at',
       tokenHash(token), accountId, expiresAt);
-    return { token, expiresAt };
+    return { accountId, token, expiresAt };
+  }
+
+  async function requireOwner(tx: Queries, actor: Owner) {
+    const allowed = await tx.get(`SELECT 1 FROM @business_owners o
+      LEFT JOIN @suspended_accounts s ON s.account_id = o.account_id
+      WHERE o.business_id = ? AND o.account_id = ? AND s.account_id IS NULL`, actor.businessId, actor.id);
+    if (!allowed) throw new AccountError(403, 'Solo el dueño puede administrar el equipo de este negocio.');
+  }
+
+  async function findTeamMember(tx: Queries, accountId: string, actor?: Owner) {
+    if (actor) await requireOwner(tx, actor);
+    const account = await tx.get<Extract<Account, { role: 'member' }> & { owner: boolean | number; suspended: boolean | number }>(`
+      SELECT a.*, o.account_id IS NOT NULL AS owner, s.account_id IS NOT NULL AS suspended FROM @accounts a
+      LEFT JOIN @business_owners o ON o.account_id = a.id LEFT JOIN @suspended_accounts s ON s.account_id = a.id
+      WHERE a.id = ? AND a.role = 'member'`, accountId);
+    if (actor && (account?.business_id !== actor.businessId || account.owner)) throw new AccountError(404, 'Colaborador no encontrado.');
+    return account;
   }
 
   return {
@@ -106,8 +128,9 @@ export function accountStore(db: Database, initialKnowledge: string) {
     session(token: string) {
       if (!token) return undefined;
       return db.get<Pick<Account, 'id' | 'email'> & (
-        { role: 'member'; business_id: string } | { role: 'superadmin'; business_id: null }
-      )>(`SELECT a.id, a.email, a.role, a.business_id FROM @account_sessions s JOIN @accounts a ON a.id=s.account_id
+        { role: 'member'; business_id: string; owner: boolean | number } | { role: 'superadmin'; business_id: null }
+      )>(`SELECT a.id, a.email, a.role, a.business_id, o.account_id IS NOT NULL AS owner FROM @account_sessions s JOIN @accounts a ON a.id=s.account_id
+          LEFT JOIN @business_owners o ON o.account_id = a.id
           LEFT JOIN @suspended_accounts suspended ON suspended.account_id = a.id
           WHERE s.token_hash = ? AND s.expires_at > ? AND suspended.account_id IS NULL`, tokenHash(token), Date.now());
     },
@@ -155,20 +178,48 @@ export function accountStore(db: Database, initialKnowledge: string) {
         const id = randomUUID();
         await tx.run('INSERT INTO @businesses (id,name,waba_id,phone_id) VALUES (?,?,?,?)', id, name, '', `pending:${id}`);
         await tx.run('INSERT INTO @knowledge VALUES (?, ?, 1)', id, initialKnowledge);
-        return invitePending(tx, undefined, email, id);
+        const invitation = await invitePending(tx, undefined, email, id);
+        await tx.run('INSERT INTO @business_owners (business_id, account_id) VALUES (?, ?)', id, invitation.accountId);
+        return invitation;
       });
     },
-    inviteMember(businessId: string, email: string) {
+    inviteMember(businessId: string, email: string, actor?: Owner) {
       return db.transaction(async tx => {
+        if (actor) {
+          await requireOwner(tx, actor);
+          businessId = actor.businessId;
+        }
         if (!await tx.get('SELECT id FROM @businesses WHERE id = ?', businessId)) throw new AccountError(404, 'Negocio no encontrado.');
         const existing = await findByEmail(tx, email);
         canInvite(existing, businessId);
         return invitePending(tx, existing, email, businessId);
       });
     },
-    changeMemberAccess(accountId: string, action: MemberAction) {
+    editCollaborator(accountId: string, email: string, actor?: Owner) {
       return db.transaction(async tx => {
-        const account = await tx.get<{ business_id: string }>("SELECT business_id FROM @accounts WHERE id = ? AND role = 'member'", accountId);
+        const account = await findTeamMember(tx, accountId, actor);
+        if (!account || account.owner) throw new AccountError(404, 'Colaborador no encontrado.');
+        if (account.email === email) return null;
+        if (await findByEmail(tx, email)) throw new AccountError(409, 'Ese correo ya pertenece a una cuenta.');
+        await tx.run('DELETE FROM @account_sessions WHERE account_id = ?', accountId);
+        await tx.run('DELETE FROM @invitations WHERE account_id = ?', accountId);
+        await tx.run('UPDATE @accounts SET email = ?, password_hash = NULL WHERE id = ?', email, accountId);
+        return account.suspended ? null : invitePending(tx, account, email, account.business_id);
+      });
+    },
+    assignOwner(accountId: string) {
+      return db.transaction(async tx => {
+        const account = await findTeamMember(tx, accountId);
+        if (!account) throw new AccountError(404, 'Usuario del negocio no encontrado.');
+        if (account.owner) return;
+        const assigned = await tx.run('INSERT INTO @business_owners (business_id, account_id) VALUES (?, ?) ON CONFLICT (business_id) DO NOTHING',
+          account.business_id, accountId);
+        if (!assigned) throw new AccountError(409, 'El negocio ya tiene un dueño asignado.');
+      });
+    },
+    changeMemberAccess(accountId: string, action: MemberAction, actor?: Owner) {
+      return db.transaction(async tx => {
+        const account = await findTeamMember(tx, accountId, actor);
         if (!account) {
           if (action === 'delete') return;
           throw new AccountError(404, 'Usuario del negocio no encontrado.');
@@ -207,15 +258,17 @@ export function accountStore(db: Database, initialKnowledge: string) {
       return db.run('UPDATE @support_access SET closed_at = ? WHERE id = ? AND session_hash = ? AND closed_at IS NULL',
         Date.now(), id, tokenHash(sessionToken));
     },
-    async listBusinesses() {
-      const rows = await db.all<{ id: string; name: string; account_id: string | null; email: string | null; active: boolean | number; suspended: boolean | number }>(`
-        SELECT b.id, b.name, a.id AS account_id, a.email, a.password_hash IS NOT NULL AS active, s.account_id IS NOT NULL AS suspended
+    async listBusinesses(businessId?: string) {
+      const rows = await db.all<{ id: string; name: string; account_id: string | null; email: string | null; active: boolean | number; suspended: boolean | number; owner: boolean | number }>(`
+        SELECT b.id, b.name, a.id AS account_id, a.email, a.password_hash IS NOT NULL AS active, s.account_id IS NOT NULL AS suspended,
+          o.account_id IS NOT NULL AS owner
         FROM @businesses b LEFT JOIN @accounts a ON a.business_id=b.id
-        LEFT JOIN @suspended_accounts s ON s.account_id = a.id ORDER BY b.name,b.id,a.email`);
+        LEFT JOIN @suspended_accounts s ON s.account_id = a.id LEFT JOIN @business_owners o ON o.account_id = a.id
+        ${businessId ? 'WHERE b.id = ?' : ''} ORDER BY b.name,b.id,a.email`, ...(businessId ? [businessId] : []));
       const businesses = new Map<string, AdminBusiness>();
       for (const row of rows) {
         const business = businesses.get(row.id) ?? { id: row.id, name: row.name, members: [] as AdminMember[] };
-        if (row.account_id && row.email) business.members.push({ id: row.account_id, email: row.email, active: Boolean(row.active && !row.suspended), suspended: Boolean(row.suspended) });
+        if (row.account_id && row.email) business.members.push({ id: row.account_id, email: row.email, active: Boolean(row.active && !row.suspended), suspended: Boolean(row.suspended), businessRole: row.owner ? 'owner' : 'collaborator' });
         businesses.set(row.id, business);
       }
       return [...businesses.values()];

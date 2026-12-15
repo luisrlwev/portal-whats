@@ -37,28 +37,34 @@ function parseJson(body: Buffer): unknown {
   catch { throw new HttpError(400, 'Contenido JSON inválido.'); }
 }
 
+function field(value: unknown, limit: number, required = false) {
+  if (typeof value !== 'string' || value.length > limit || value.includes('\0') || (required && !value.trim())) {
+    throw new HttpError(400, 'Revisa los campos y sus límites de longitud.');
+  }
+  return value.trim();
+}
+
+function faqInput(value: unknown) {
+  const faq = objectFields(value);
+  return { question: field(faq.question, 180, true), answer: field(faq.answer, 500, true) };
+}
+
+function knowledgeVersion(version: unknown) {
+  if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) throw new HttpError(400, 'Revisa la versión de la guía.');
+  return version;
+}
+
 function knowledgeInput(value: unknown) {
   const input = objectFields(value);
-  const { version } = input;
+  const version = knowledgeVersion(input.version);
   const guide = objectFields(input.content);
-  if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1 || !Array.isArray(guide.faqs) || guide.faqs.length > 20) {
-    throw new HttpError(400, 'Revisa la guía y el límite de 20 preguntas.');
-  }
-  function field(value: unknown, limit: number, required = false) {
-    if (typeof value !== 'string' || value.length > limit || value.includes('\0') || (required && !value.trim())) {
-      throw new HttpError(400, 'Revisa los campos y sus límites de longitud.');
-    }
-    return value.trim();
-  }
+  if (!Array.isArray(guide.faqs) || guide.faqs.length > 20) throw new HttpError(400, 'Revisa el límite de 20 preguntas.');
   const content = {
     ...blankKnowledge(),
     businessName: guide.businessName === undefined ? undefined : field(guide.businessName, knowledgeBusinessNameLimit, true),
   };
   for (const key of knowledgeFields) content[key] = field(guide[key], 3000);
-  content.faqs = guide.faqs.map(item => {
-    const faq = objectFields(item);
-    return { question: field(faq.question, 180, true), answer: field(faq.answer, 500, true) };
-  });
+  content.faqs = guide.faqs.map(faqInput);
   return { version, content };
 }
 
@@ -158,14 +164,28 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
       if (!account) throw new HttpError(401, 'Inicia sesión para continuar.');
       let businessId = account.business_id;
 
-      if (pathname.startsWith('/api/admin/')) {
-        if (account.role !== 'superadmin') throw new HttpError(403, 'Solo el superadministrador tiene acceso.');
-        if (pathname === '/api/admin/businesses' && method === 'GET') return json(res, await store.accounts.listBusinesses());
-        if (pathname === '/api/admin/member-access' && method === 'POST') {
-          const { accountId, action } = objectFields(parseJson(await rawBody(req, 4000)));
-          if (typeof accountId !== 'string' || !/^(?:legacy:[ab]|[a-f0-9-]{36})$/.test(accountId) ||
-              (action !== 'suspend' && action !== 'reactivate' && action !== 'delete')) throw new HttpError(400, 'Revisa la cuenta y la acción.');
-          await store.accounts.changeMemberAccess(accountId, action);
+      const isAdminRoute = pathname.startsWith('/api/admin/');
+      const isTeamRoute = pathname.startsWith('/api/team/');
+      if (isAdminRoute || isTeamRoute) {
+        if (isAdminRoute && account.role !== 'superadmin') throw new HttpError(403, 'Solo el superadministrador tiene acceso.');
+        const actor = isTeamRoute && account.role === 'member' && account.owner ? { id: account.id, businessId: account.business_id } : undefined;
+        if (isTeamRoute && !actor) throw new HttpError(403, 'Solo el dueño puede administrar el equipo.');
+        const actionPath = pathname.slice((isTeamRoute ? '/api/team' : '/api/admin').length);
+        if (actionPath === '/businesses' && method === 'GET') return json(res, await store.accounts.listBusinesses(actor?.businessId));
+        if (method === 'POST' && (actionPath === '/member-access' || actionPath === '/member-edit' || (isAdminRoute && actionPath === '/member-owner'))) {
+          const { accountId, action, email: submittedEmail } = objectFields(parseJson(await rawBody(req, 4000)));
+          if (typeof accountId !== 'string' || !/^(?:legacy:[ab]|[a-f0-9-]{36})$/.test(accountId)) throw new HttpError(400, 'Selecciona una cuenta.');
+          if (actionPath === '/member-edit') {
+            const email = normalizeEmail(submittedEmail);
+            if (!email) throw new HttpError(400, 'Ingresa un correo válido.');
+            const invitation = await store.accounts.editCollaborator(accountId, email, actor);
+            return json(res, { invitation: invitation && invitationLink(invitation) });
+          }
+          if (actionPath === '/member-owner') await store.accounts.assignOwner(accountId);
+          else {
+            if (action !== 'suspend' && action !== 'reactivate' && action !== 'delete') throw new HttpError(400, 'Revisa la acción de la cuenta.');
+            await store.accounts.changeMemberAccess(accountId, action, actor);
+          }
           return json(res, { ok: true });
         }
         if (pathname === '/api/admin/support' && method === 'POST') {
@@ -177,7 +197,7 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
           const { name, displayPhone } = business;
           return json(res, { ...support, name, displayPhone, email: account.email, demo: config.demo, connected: isConnected(target) }, 201);
         }
-        if (method === 'POST' && (pathname === '/api/admin/businesses' || pathname === '/api/admin/invitations')) {
+        if (method === 'POST' && (pathname === '/api/admin/businesses' || actionPath === '/invitations')) {
           const input = objectFields(parseJson(await rawBody(req, 4000)));
           const email = normalizeEmail(input.email);
           if (!email) throw new HttpError(400, 'Ingresa un correo válido.');
@@ -187,11 +207,11 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
             if (!name || name.length > knowledgeBusinessNameLimit || name.includes('\0')) throw new HttpError(400, 'Ingresa un nombre de negocio válido.');
             invitation = await store.accounts.createBusiness(name, email);
           } else {
-            const { businessId } = input;
+            const businessId = actor?.businessId ?? input.businessId;
             if (typeof businessId !== 'string' || !businessId || businessId.length > 64 || businessId.includes('\0')) throw new HttpError(400, 'Selecciona un negocio.');
-            invitation = await store.accounts.inviteMember(businessId, email);
+            invitation = await store.accounts.inviteMember(businessId, email, actor);
           }
-          return json(res, { url: `${config.origin}/invitacion#${invitation.token}`, expiresAt: invitation.expiresAt }, 201);
+          return json(res, invitationLink(invitation), 201);
         }
         const support = pathname.match(supportRoute);
         if (!support) throw new HttpError(404, 'Ruta no encontrada.');
@@ -216,7 +236,7 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
       const connection = connections.get(business.id);
       if (method === 'GET' && pathname === '/api/session') {
         const { name, displayPhone } = business;
-        return json(res, { name, email: account.email, displayPhone, demo: config.demo, connected: isConnected(business.id) });
+        return json(res, { name, email: account.email, displayPhone, demo: config.demo, connected: isConnected(business.id), businessRole: account.role === 'member' && account.owner ? 'owner' : 'collaborator' });
       }
       if (method === 'GET' && pathname === '/api/conversations') {
         return json(res, await whatsapp.inbox(business.id, url.searchParams.get('before'), url.searchParams.get('pending') === '1'));
@@ -234,9 +254,21 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
           return json(res, { ok: true });
         }
       }
+      if (pathname === '/api/knowledge/faqs' && method === 'POST') {
+        const input = objectFields(parseJson(await rawBody(req, 6000)));
+        const version = knowledgeVersion(input.version);
+        const faq = faqInput(input);
+        const guide = await store.readKnowledge(business.id, business.name);
+        if (guide.version !== version) throw new HttpError(409, 'La guía cambió en otra sesión. Recarga antes de guardar.');
+        if (guide.content.faqs.length >= 20) throw new HttpError(409, 'La guía admite hasta 20 preguntas frecuentes.');
+        const content = { ...guide.content, faqs: [...guide.content.faqs, faq] };
+        if (!await store.saveKnowledge(business.id, version, content)) throw new HttpError(409, 'La guía cambió en otra sesión. Recarga antes de guardar.');
+        return json(res, { version: version + 1, content }, 201);
+      }
       if (pathname === '/api/knowledge') {
         if (method === 'GET') return json(res, await store.readKnowledge(business.id, business.name));
         if (method === 'PUT') {
+          if (account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede editar la guía completa.');
           const { version, content } = knowledgeInput(parseJson(await rawBody(req, 120_000)));
           const businessName = content.businessName ?? (await store.readKnowledge(business.id, business.name)).content.businessName;
           const saved = { ...content, businessName };
@@ -250,6 +282,9 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
       console.error('Error del portal:', error instanceof Error ? error.name : 'Desconocido');
       return json(res, { error: 'El portal no pudo completar la solicitud.' }, 500);
     }
+  }
+  function invitationLink({ token, expiresAt }: { token: string; expiresAt: number }) {
+    return { url: `${config.origin}/invitacion#${token}`, expiresAt };
   }
   function isConnected(businessId: string) {
     const connection = connections.get(businessId);

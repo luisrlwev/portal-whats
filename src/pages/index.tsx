@@ -5,7 +5,7 @@ import type { PortalSession, Session, SupportAccess } from '../types.ts';
 import { ApiError, errorMessage, request, wasAborted } from '../client/api.ts';
 import { Inbox } from '../components/Inbox.tsx';
 import { KnowledgeEditor } from '../components/KnowledgeEditor.tsx';
-import { Administration } from '../components/Administration.tsx';
+import { Administration, TeamManagement } from '../components/Administration.tsx';
 
 function Brand() {
   return <div className="brand"><span className="brand-mark" aria-hidden="true">…</span> Portal WhatsApp</div>;
@@ -65,11 +65,12 @@ function Login({ demo, notice, onAttempt, onLogin }: { demo: boolean; notice: st
 }
 
 function Workspace({ session, onEnd, onSupportEnd }: { session: Session | SupportAccess; onEnd: (message: string) => void; onSupportEnd: () => void }) {
-  const [page, setPage] = useState<'inbox' | 'knowledge'>('inbox');
+  const [page, setPage] = useState<'inbox' | 'knowledge' | 'team'>('inbox');
   const [showKnowledge, setShowKnowledge] = useState(false);
   const [error, setError] = useState('');
   const [loggingOut, setLoggingOut] = useState(false);
   const inbox = page === 'inbox';
+  const owner = 'businessRole' in session && session.businessRole === 'owner';
   const support = 'id' in session ? session : null;
   const scope = support ? `/admin/support/${support.id}` : '';
   const expiresAt = support?.expiresAt;
@@ -105,21 +106,23 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
       <div className="business"><strong>{session.name}</strong><span>{session.displayPhone || 'Número por configurar'}</span></div>
       <nav aria-label="Portal">
         <button type="button" aria-current={inbox ? 'page' : undefined} onClick={() => { setPage('inbox'); clearError(); }}>Conversaciones</button>
-        <button type="button" aria-current={!inbox ? 'page' : undefined} onClick={() => { setShowKnowledge(true); setPage('knowledge'); clearError(); }}>Base de conocimiento</button>
+        <button type="button" aria-current={page === 'knowledge' ? 'page' : undefined} onClick={() => { setShowKnowledge(true); setPage('knowledge'); clearError(); }}>Base de conocimiento</button>
+        {owner && <button type="button" aria-current={page === 'team' ? 'page' : undefined} onClick={() => { setPage('team'); clearError(); }}>Equipo</button>}
       </nav>
       <div className="sidebar-footer"><span>{session.email}</span><button type="button" disabled={loggingOut} onClick={() => void logout()}>{support ? 'Volver a administración' : 'Cerrar sesión'}</button></div>
     </aside>
     <main className="workspace">
       <div className="workspace-header">
-        <div><h1>{inbox ? 'Conversaciones' : 'Base de conocimiento'}</h1>
+        <div><h1>{{ inbox: 'Conversaciones', knowledge: 'Base de conocimiento', team: 'Equipo' }[page]}</h1>
           {support ? <p>Estás consultando {session.name}. El acceso dura hasta 15 minutos.</p> :
-            <p>{inbox ? 'Recibe y responde los mensajes de tu negocio.' : 'Consulta y actualiza la guía que usa tu equipo para responder.'}</p>}</div>
+            page === 'knowledge' && <p>{owner ? 'Consulta y actualiza la guía que usa tu equipo.' : 'Consulta la guía y agrega preguntas frecuentes.'}</p>}</div>
         <div className="header-pills">{support ? <span className="pill demo">Soporte · Solo lectura</span> : <span className="pill manual">Atención manual</span>}{session.demo && <span className="pill demo">Demo local</span>}</div>
       </div>
       {error && <p className="error notice" role="alert">{error}</p>}
-      {inbox && !session.connected && <p className="notice" role="status">WhatsApp está pendiente de conexión.{!support && ' Ya puedes editar la base de conocimiento de tu negocio.'}</p>}
+      {inbox && !session.connected && <p className="notice" role="status">WhatsApp está pendiente de conexión.</p>}
       <Inbox visible={inbox} demo={session.demo && !support} scope={scope} report={report} clearError={clearError} />
-      {showKnowledge && <KnowledgeEditor visible={!inbox} scope={scope} report={report} clearError={clearError} />}
+      {showKnowledge && <KnowledgeEditor visible={page === 'knowledge'} scope={scope} mode={support ? 'read' : owner ? 'edit' : 'append'} report={report} clearError={clearError} />}
+      {page === 'team' && owner && <TeamManagement onExpired={onEnd} />}
     </main>
   </div>;
 }

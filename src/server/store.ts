@@ -107,13 +107,22 @@ export async function openStore(config: PortalConfig) {
         if (await get('SELECT 1 FROM @retired_legacy_accounts WHERE business_id = ?', business.id)) continue;
         const accountId = `legacy:${business.id}`;
         const user = await get<{ email: string; password_hash: string }>('SELECT email, password_hash FROM @accounts WHERE id = ?', accountId);
-        // In PostgreSQL, environment credentials seed the account once. The stored login may change later.
+        // The demo and integration tests can supply an initial account directly.
         if (!user || (!postgres && (user.email !== business.email || !verifyPassword(business.password, user.password_hash)))) {
           await run(`INSERT INTO @accounts (id,business_id,email,password_hash,role) VALUES (?,?,?,?,'member')
             ON CONFLICT(id) DO UPDATE SET email=excluded.email, password_hash=excluded.password_hash`,
           accountId, business.id, business.email, passwordHash(business.password));
           await run('DELETE FROM @account_sessions WHERE account_id = ?', accountId);
         }
+        if (!user) await run('INSERT INTO @business_owners (business_id, account_id) VALUES (?, ?) ON CONFLICT (business_id) DO NOTHING', business.id, accountId);
+      }
+      if (!await get("SELECT id FROM @portal_migrations WHERE id = 'business-owners-v1'")) {
+        await run(`INSERT INTO @business_owners (business_id, account_id)
+          SELECT business_id, COALESCE(MAX(CASE WHEN id = 'legacy:' || business_id THEN id END), MIN(id))
+          FROM @accounts WHERE role = 'member' GROUP BY business_id
+          HAVING COUNT(*) = 1 OR MAX(CASE WHEN id = 'legacy:' || business_id THEN 1 ELSE 0 END) = 1
+          ON CONFLICT (business_id) DO NOTHING`);
+        await run("INSERT INTO @portal_migrations VALUES ('business-owners-v1')");
       }
     });
   } catch (error) {

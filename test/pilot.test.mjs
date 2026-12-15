@@ -99,7 +99,7 @@ test('dos negocios completan atención manual y mantienen separados la conexión
     assert.match(cookie, /HttpOnly; SameSite=Strict; Secure/);
     cookies.push(cookie.split(';')[0]);
     assert.deepEqual((await request('/api/session', { cookie: cookies.at(-1) })).payload,
-      { name: business.name, email: business.email, displayPhone: business.displayPhone, demo: false, connected: true });
+      { name: business.name, email: business.email, displayPhone: business.displayPhone, demo: false, connected: true, businessRole: 'owner' });
   }
 
   const entry = (business, messages, statuses = []) => ({ id: business.wabaId, changes: [{ field: 'messages', value: {
@@ -200,4 +200,25 @@ test('dos negocios completan atención manual y mantienen separados la conexión
     assert.equal((await request(chatB, { cookie: cookieB })).payload.messages.at(-1).status, 'read');
     await request(chatA, { cookie: cookieB, status: 404 });
   }
+
+  const collaborator = { email: 'colaborador@example.com', password: 'respuesta-manual-del-equipo' };
+  const invite = (await request('/api/team/invitations', { cookie: cookieB, method: 'POST', input: { email: collaborator.email }, status: 201 })).payload;
+  await request('/api/invitations/accept', { method: 'POST', input: { token: new URL(invite.url).hash.slice(1), password: collaborator.password } });
+  const login = await request('/api/login', { method: 'POST', input: collaborator });
+  const helper = login.cookie.split(';')[0];
+  assert.equal((await request('/api/session', { cookie: helper })).payload.businessRole, 'collaborator');
+  await request('/api/team/businesses', { cookie: helper, status: 403 });
+  await request(chatA, { cookie: helper, status: 404 });
+  await request(`${chatA}/messages`, { cookie: helper, method: 'POST', input: reply, status: 404 });
+  assert.equal((await request(`${chatB}/messages`, { cookie: helper, method: 'POST', input: { ...reply, requestId: randomUUID() } })).payload.status, 'accepted');
+  assert.equal(sent.at(-1).token, `Bearer ${businesses[1].token}`);
+
+  const before = (await request('/api/knowledge', { cookie: helper })).payload;
+  await request('/api/knowledge', { cookie: helper, method: 'PUT', input: before, status: 403 });
+  const faq = { question: '¿Atienden los sábados?', answer: 'Hasta las 2 p. m.' };
+  const input = { version: before.version, ...faq };
+  const saved = (await request('/api/knowledge/faqs', { cookie: helper, method: 'POST', input, status: 201 })).payload;
+  assert.deepEqual(saved.content, { ...before.content, faqs: [...before.content.faqs, faq] });
+  await request('/api/knowledge/faqs', { cookie: helper, method: 'POST', input, status: 409 });
+  assert.deepEqual((await request('/api/knowledge', { cookie: cookieB })).payload, saved);
 });
