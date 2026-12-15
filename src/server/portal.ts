@@ -2,8 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { mkdirSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { dirname } from 'node:path';
-import { knowledgeFields } from '../types.ts';
-import type { Knowledge } from '../types.ts';
+import { knowledgeBusinessNameLimit, knowledgeFields } from '../types.ts';
 import { objectFields } from './types.ts';
 import type { PortalConfig } from './types.ts';
 import { blankKnowledge, openStore } from './store.ts';
@@ -36,7 +35,7 @@ function parseJson(body: Buffer): unknown {
   catch { throw new HttpError(400, 'Contenido JSON inválido.'); }
 }
 
-function knowledgeInput(value: unknown): Knowledge {
+function knowledgeInput(value: unknown) {
   const input = objectFields(value);
   const { version } = input;
   const guide = objectFields(input.content);
@@ -49,7 +48,10 @@ function knowledgeInput(value: unknown): Knowledge {
     }
     return value.trim();
   }
-  const content = blankKnowledge();
+  const content = {
+    ...blankKnowledge(),
+    businessName: guide.businessName === undefined ? undefined : field(guide.businessName, knowledgeBusinessNameLimit, true),
+  };
   for (const key of knowledgeFields) content[key] = field(guide[key], 3000);
   content.faqs = guide.faqs.map(item => {
     const faq = objectFields(item);
@@ -162,11 +164,13 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
         }
       }
       if (pathname === '/api/knowledge') {
-        if (method === 'GET') return json(res, await store.readKnowledge(business.id));
+        if (method === 'GET') return json(res, await store.readKnowledge(business.id, business.name));
         if (method === 'PUT') {
           const { version, content } = knowledgeInput(parseJson(await rawBody(req, 120_000)));
-          if (!await store.saveKnowledge(business.id, version, content)) throw new HttpError(409, 'La guía cambió en otra sesión. Recarga antes de guardar.');
-          return json(res, { version: version + 1, content });
+          const businessName = content.businessName ?? (await store.readKnowledge(business.id, business.name)).content.businessName;
+          const saved = { ...content, businessName };
+          if (!await store.saveKnowledge(business.id, version, saved)) throw new HttpError(409, 'La guía cambió en otra sesión. Recarga antes de guardar.');
+          return json(res, { version: version + 1, content: saved });
         }
       }
       throw new HttpError(404, 'Ruta no encontrada.');

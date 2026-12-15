@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { openDatabase } from './database.ts';
 import { PortalSetupError, startupDiagnostic } from './startup-error.ts';
+import { knowledgeBusinessNameLimit } from '../types.ts';
 import type { Knowledge, KnowledgeContent } from '../types.ts';
 import type { PortalConfig } from './types.ts';
 
@@ -8,7 +9,7 @@ const sessionLength = 8 * 60 * 60 * 1000;
 const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
 const randomToken = () => randomBytes(32).toString('hex');
 
-export const blankKnowledge = (): KnowledgeContent => ({ services: '', terms: '', quoting: '', tone: '', humanSupport: '', faqs: [] });
+export const blankKnowledge = (): KnowledgeContent => ({ businessName: '', services: '', terms: '', quoting: '', tone: '', humanSupport: '', faqs: [] });
 
 function passwordHash(password: string, salt = randomBytes(16).toString('hex')) {
   return `${salt}:${scryptSync(password, salt, 64).toString('hex')}`;
@@ -150,10 +151,11 @@ export async function openStore(config: PortalConfig) {
     endSession(token: string) {
       return run('DELETE FROM @sessions WHERE token_hash = ?', tokenHash(token));
     },
-    async readKnowledge(businessId: string): Promise<Knowledge> {
+    async readKnowledge(businessId: string, accountName: string): Promise<Knowledge> {
       const row = await get<{ content: string; version: number }>('SELECT content, version FROM @knowledge WHERE business_id = ?', businessId);
       if (!row) throw new Error('Falta la guía del negocio.');
-      return { version: row.version, content: JSON.parse(row.content) };
+      const saved: Omit<KnowledgeContent, 'businessName'> & { businessName?: string } = JSON.parse(row.content);
+      return { version: row.version, content: { ...saved, businessName: saved.businessName || accountName.slice(0, knowledgeBusinessNameLimit) } };
     },
     saveKnowledge(businessId: string, version: number, content: KnowledgeContent) {
       return run('UPDATE @knowledge SET content = ?, version = version + 1 WHERE business_id = ? AND version = ?',

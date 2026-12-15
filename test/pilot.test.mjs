@@ -131,14 +131,25 @@ test('dos negocios completan atención manual y mantienen separados la conexión
   await request(chatA, { cookie: cookieB, status: 404 });
   await request(`${chatB}/messages`, { cookie: cookieA, method: 'POST', status: 404, input: { requestId: randomUUID(), body: 'Hola' } });
 
-  const initial = (await request('/api/knowledge', { cookie: cookieA })).payload;
+  const names = ['Consultorio Rivera', 'Restaurante La Esquina'];
   for (const [index, cookie] of cookies.entries()) {
-    const input = { ...initial, content: { ...initial.content, services: `Guía ${index}`, faqs: [{ question: '¿Qué ofrecen?', answer: `Respuesta ${index}` }] } };
+    const initial = (await request('/api/knowledge', { cookie })).payload;
+    assert.equal(initial.content.businessName, businesses[index].name);
+    const input = { ...initial, content: { ...initial.content, businessName: ` ${names[index]} `, services: `Guía ${index}`,
+      faqs: [{ question: '¿Qué ofrecen?', answer: `Respuesta ${index}` }] } };
+    await request('/api/knowledge', { cookie, method: 'PUT', input: { ...input, content: { ...input.content, businessName: '   ' } }, status: 400 });
     await request('/api/knowledge', { cookie, method: 'PUT', input });
     await request('/api/knowledge', { cookie, method: 'PUT', input, status: 409 });
   }
-  assert.equal((await request('/api/knowledge', { cookie: cookieA })).payload.content.services, 'Guía 0');
-  assert.equal((await request('/api/knowledge', { cookie: cookieB })).payload.content.faqs[0].answer, 'Respuesta 1');
+  const guideA = (await request('/api/knowledge', { cookie: cookieA })).payload;
+  const guideB = (await request('/api/knowledge', { cookie: cookieB })).payload;
+  assert.equal(guideA.content.services, 'Guía 0');
+  assert.equal(guideA.content.businessName, names[0]);
+  assert.equal(guideB.content.faqs[0].answer, 'Respuesta 1');
+  assert.equal(guideB.content.businessName, names[1]);
+  const { businessName: savedName, ...legacyGuide } = guideA.content;
+  const legacySave = (await request('/api/knowledge', { cookie: cookieA, method: 'PUT', input: { version: guideA.version, content: legacyGuide } })).payload;
+  assert.equal(legacySave.content.businessName, savedName);
 
   const reply = { requestId: randomUUID(), body: 'Respuesta manual' };
   const first = (await request(`${chatA}/messages`, { cookie: cookieA, method: 'POST', input: reply })).payload;
@@ -181,7 +192,9 @@ test('dos negocios completan atención manual y mantienen separados la conexión
   if (database.kind === 'postgres') {
     await stop();
     await start(config);
-    assert.equal((await request('/api/knowledge', { cookie: cookieB })).payload.content.services, 'Guía 1');
+    const persisted = (await request('/api/knowledge', { cookie: cookieB })).payload.content;
+    assert.equal(persisted.services, 'Guía 1');
+    assert.equal(persisted.businessName, names[1]);
     assert.equal((await request(chatB, { cookie: cookieB })).payload.messages.at(-1).status, 'read');
     await request(chatA, { cookie: cookieB, status: 404 });
   }

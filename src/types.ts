@@ -1,8 +1,9 @@
 export const knowledgeFields = ['services', 'terms', 'quoting', 'tone', 'humanSupport'] as const;
+export const knowledgeBusinessNameLimit = 180;
 export type KnowledgeField = typeof knowledgeFields[number];
 
 export interface Faq { question: string; answer: string }
-export type KnowledgeContent = Record<KnowledgeField, string> & { faqs: Faq[] };
+export type KnowledgeContent = Record<KnowledgeField, string> & { businessName: string; faqs: Faq[] };
 export interface Knowledge { content: KnowledgeContent; version: number }
 
 export interface Session { name: string; email: string; displayPhone: string; demo: boolean; connected: boolean }

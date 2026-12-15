@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { request } from '../client/api.ts';
-import { knowledgeFields } from '../types.ts';
+import { knowledgeBusinessNameLimit, knowledgeFields } from '../types.ts';
 import type { Knowledge, KnowledgeField } from '../types.ts';
 
 const labels: Record<KnowledgeField, string> = {
@@ -48,6 +48,12 @@ export function KnowledgeEditor({ visible, report, clearError }: Props) {
     {knowledge ? <form className="knowledge-card" onSubmit={save} onInput={() => setStatus('')}>
       <fieldset disabled={saving} className="knowledge-fieldset">
         <div className="knowledge-fields">
+          <label className="knowledge-business-name">Nombre del negocio o de la persona
+            <input type="text" maxLength={knowledgeBusinessNameLimit} value={knowledge.content.businessName} required onChange={event => {
+              const businessName = event.target.value;
+              setKnowledge(current => current && ({ ...current, content: { ...current.content, businessName } }));
+            }} />
+          </label>
           {knowledgeFields.map(field => <label key={field}>{labels[field]}
             <textarea rows={field === 'humanSupport' ? 3 : 4} maxLength={3000} value={knowledge.content[field]} onChange={event => {
               const value = event.target.value;
