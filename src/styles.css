@@ -116,6 +116,7 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .knowledge-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .knowledge-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem; }
 .knowledge-business-name { grid-column: 1 / -1; }
+.knowledge-card :is(input, textarea)::placeholder { color: var(--muted); opacity: 1; font-weight: 400; }
 .admin-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1rem; }
 .admin-card { display: grid; gap: .85rem; border: 1px solid var(--line); border-radius: 16px; background: white; padding: 1.2rem; }
 .admin-card select { font: inherit; color: var(--ink); background: white; border: 1px solid var(--line); border-radius: 8px; padding: .6rem; width: 100%; }
@@ -173,6 +174,9 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .invitation-result { display: grid; gap: .65rem; }
 .faq-head, .knowledge-footer, .dialog-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .55rem; }
 .faq-head { border-top: 1px solid var(--line); padding-top: 1.1rem; margin-top: 1.25rem; }
+.faq-head-text { flex: 1 1 17rem; min-width: 0; }
+.faq-status:empty { margin: 0; }
+.faq-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; margin-inline-start: auto; }
 .faq { display: grid; gap: .55rem; background: var(--paper); padding: .8rem; border-radius: 10px; margin-top: .75rem; }
 .faq button { justify-self: start; }
 .knowledge-footer { margin-top: 1.2rem; }
