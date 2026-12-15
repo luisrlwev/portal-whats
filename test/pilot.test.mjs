@@ -15,7 +15,9 @@ test('dos negocios completan atención manual y mantienen separados la conexión
   ];
   const sent = [];
   let nextFailure;
-  const portal = createPortal({ demo: false, origin, appSecret, verifyToken, port: 8787, graphVersion: 'v27.0', businesses, dbPath: ':memory:' }, {
+  const database = process.env.PORTAL_TEST_DATABASE_URL ? { kind: 'postgres', url: process.env.PORTAL_TEST_DATABASE_URL } : { kind: 'sqlite', path: ':memory:' };
+  const config = { demo: false, origin, meta: { appSecret, verifyToken, graphVersion: 'v27.0' }, port: 8787, businesses, database };
+  const options = {
     async fetcher(url, options) {
       sent.push({ url, token: options.headers.authorization, body: JSON.parse(options.body) });
       if (nextFailure === 'timeout') {
@@ -24,13 +26,26 @@ test('dos negocios completan atención manual y mantienen separados la conexión
       }
       return Response.json({ messages: [{ id: `fixture-out-${sent.length}` }] });
     },
-  });
-  const server = createServer(portal.handle);
-  server.once('close', portal.close);
-  t.after(async () => { server.close(); await once(server, 'close'); });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const base = `http://127.0.0.1:${server.address().port}`;
+  };
+  let base;
+  let running;
+  async function start(settings) {
+    const portal = await createPortal(settings, options);
+    const server = createServer(portal.handle);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    base = `http://127.0.0.1:${server.address().port}`;
+    running = { server, portal };
+  }
+  async function stop() {
+    if (!running) return;
+    const { server, portal } = running;
+    running = undefined;
+    server.close();
+    await once(server, 'close');
+    await portal.close();
+  }
+  t.after(stop);
 
   async function request(path, { method = 'GET', input, cookie, headers = {}, status = 200 } = {}) {
     const response = await fetch(`${base}${path}`, { method, headers: { origin, ...(cookie && { cookie }),
@@ -39,6 +54,21 @@ test('dos negocios completan atención manual y mantienen separados la conexión
     assert.equal(response.status, status, JSON.stringify(payload));
     return { payload, cookie: response.headers.get('set-cookie') };
   }
+
+  if (database.kind === 'postgres') {
+    await start({ ...config, meta: undefined, businesses: businesses.map(business => ({
+      ...business, token: undefined, wabaId: '', phoneId: '', displayPhone: '',
+    })) });
+    for (const business of businesses) {
+      const login = await request('/api/login', { method: 'POST', input: { email: business.email, password: business.password } });
+      const cookie = login.cookie.split(';')[0];
+      assert.equal((await request('/api/session', { cookie })).payload.connected, false);
+      assert.equal((await request('/api/conversations', { cookie })).payload.conversations.length, 0);
+    }
+    await request('/api/whatsapp/webhook', { status: 503 });
+    await stop();
+  }
+  await start(config);
 
   const challenge = await request(`/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=${verifyToken}&hub.challenge=hello`);
   assert.equal(challenge.payload, 'hello');
@@ -49,7 +79,7 @@ test('dos negocios completan atención manual y mantienen separados la conexión
     assert.match(cookie, /HttpOnly; SameSite=Strict; Secure/);
     cookies.push(cookie.split(';')[0]);
     assert.deepEqual((await request('/api/session', { cookie: cookies.at(-1) })).payload,
-      { name: business.name, email: business.email, displayPhone: business.displayPhone, demo: false });
+      { name: business.name, email: business.email, displayPhone: business.displayPhone, demo: false, connected: true });
   }
 
   const entry = (business, messages, statuses = []) => ({ id: business.wabaId, changes: [{ field: 'messages', value: {
@@ -130,4 +160,11 @@ test('dos negocios completan atención manual y mantienen separados la conexión
   await request('/api/logout', { cookie: cookieA, method: 'POST', input: {} });
   await request('/api/knowledge', { cookie: cookieA, status: 401 });
   await request('/api/knowledge', { cookie: cookieB });
+  if (database.kind === 'postgres') {
+    await stop();
+    await start(config);
+    assert.equal((await request('/api/knowledge', { cookie: cookieB })).payload.content.services, 'Guía 1');
+    assert.equal((await request(chatB, { cookie: cookieB })).payload.messages.at(-1).status, 'read');
+    await request(chatA, { cookie: cookieB, status: 404 });
+  }
 });

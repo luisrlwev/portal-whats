@@ -7,21 +7,22 @@ export const config = { api: { bodyParser: false, externalResolver: true } };
 let portal: ReturnType<typeof createPortal> | undefined;
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  if (process.env.VERCEL === '1') {
-    res.setHeader('cache-control', 'no-store');
-    return res.status(503).json({ error: 'El inicio de sesión aún no está disponible en este despliegue. Falta conectar el almacenamiento del portal.' });
-  }
+  let active: Awaited<ReturnType<typeof createPortal>>;
   try {
     // Open the database at runtime, so building Next does not require credentials or data.
-    if (!portal) {
+    portal ??= (async () => {
       const settings = loadConfig({ demo: process.env.PORTAL_DEMO === '1' });
       const { createPortal } = await import('../../server/portal.ts');
-      portal ??= createPortal(settings);
-    }
+      return createPortal(settings);
+    })();
+    const opening = portal;
+    try { active = await opening; }
+    catch (error) { if (portal === opening) portal = undefined; throw error; }
   } catch (error) {
-    console.error('Configuración del portal:', error instanceof Error ? error.message : 'Error desconocido');
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+    console.error('Configuración del portal:', typeof code === 'string' ? code : error instanceof Error ? error.name : 'Error desconocido');
     res.setHeader('cache-control', 'no-store');
-    return res.status(503).json({ error: 'El portal aún no está configurado.' });
+    return res.status(503).json({ error: 'El servicio de acceso aún no está disponible. Revisa la configuración del portal y su base de datos.' });
   }
-  await portal.handle(req, res);
+  await active.handle(req, res);
 }

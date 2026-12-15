@@ -1,6 +1,6 @@
 # Portal WhatsApp
 
-Piloto de atención manual con dos negocios. Cada cuenta abre su propia bandeja y base de conocimiento. El portal usa Next.js (Pages Router), React, TypeScript, Node.js 22.16 o posterior y SQLite. Es una aplicación independiente del panel interno de Hago Páginas Web.
+Piloto de atención manual con dos negocios. Cada cuenta abre su propia bandeja y base de conocimiento. El portal usa Next.js (Pages Router), React, TypeScript, Node.js 22 y PostgreSQL en Vercel. La demo local conserva SQLite y su archivo existente. Es una aplicación independiente del panel interno de Hago Páginas Web.
 
 ## Demo local
 
@@ -13,15 +13,20 @@ Desde `C:\xampp\htdocs\portal-whats`, ejecuta `npm.cmd ci` y luego `npm.cmd run 
 
 `npm.cmd run typecheck` comprueba TypeScript y `npm.cmd run build` genera la compilación de producción. `npm.cmd test` verifica el recorrido desde la API con eventos firmados y un proveedor simulado. Comprueba separación de accesos e historial, envío desde cada conexión, separación de las guías, manejo de reintentos y estados de entrega, identificación de contactos y cierre de pendientes.
 
-## Vista pública en Vercel
+## Activar los accesos en Vercel
 
-Despliega la raíz del repositorio con el framework Next.js y conserva la salida predeterminada de compilación. La portada contiene el formulario de acceso en el HTML estático. En Vercel, la API de modo funciona sin credenciales y el inicio de sesión avisa que falta almacenamiento persistente. La demo sigue disponible en el servidor local. Para operar con mensajes reales en Vercel, el backend necesita una base de datos externa persistente.
+1. Conecta una base PostgreSQL exclusiva de `portal-whats`, por ejemplo Neon desde Vercel Marketplace. En las variables de entorno de **Production**, configura la URL privada con credenciales del servicio. El portal prefiere `DATABASE_URL_POOLED`, seguido de `DATABASE_URL` y `POSTGRES_URL`. El rol necesita permiso para crear y utilizar el esquema `portal_whats`. [PostgreSQL en Vercel](https://vercel.com/docs/postgres)
+2. Configura `PORTAL_ORIGIN=https://portal-whats.vercel.app` y define `BUSINESS_A_NAME`, `BUSINESS_A_EMAIL`, `BUSINESS_A_PASSWORD` y sus equivalentes `BUSINESS_B_*`. Cada cuenta requiere correo y contraseña distintos y cada contraseña debe tener al menos 16 caracteres. Guarda los valores solo en las variables privadas del proyecto.
+3. Despliega esta revisión usando Next.js y la salida predeterminada de compilación. En la primera petición a la API, el portal crea las tablas y las dos cuentas iniciales. Abre el portal e inicia sesión con cada correo. Ya puedes editar ambas bases de conocimiento. En PostgreSQL, las contraseñas de entorno sirven para el alta inicial. Un redeploy conserva las contraseñas, sesiones y datos guardados en la base.
 
-## Conexión con WhatsApp Cloud API en un servidor con almacenamiento persistente
+Puedes ejecutar la prueba contra PostgreSQL definiendo `PORTAL_TEST_DATABASE_URL` con una base de pruebas vacía y ejecutando `npm.cmd test`. La prueba crea sus dos cuentas de ejemplo, verifica la persistencia después de reiniciar el servidor y escribe datos de prueba en esa base.
 
-1. Configura las variables de `.env.example` como secretos del servicio, o en un archivo de entorno privado. Para cada negocio necesitas nombre, correo, contraseña inicial única, número visible, ID de la cuenta de WhatsApp Business, ID del número y token de acceso con permiso de envío para ese número. Ambos números deben pertenecer a cuentas accesibles por la app de Meta del piloto. La contraseña y el correo se establecen al iniciar el servicio y cambiarlos invalida las sesiones de esa cuenta. [WhatsApp Business Platform](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/)
-2. Usa un dominio HTTPS exclusivo del portal como `PORTAL_ORIGIN` y una ruta persistente fuera del directorio público como `PORTAL_DB_PATH`. Ejecuta `npm.cmd run build`, inicia una instancia de `npm.cmd start` y conecta su puerto de loopback desde un proxy HTTPS de ese dominio. Si guardas la configuración fuera del proyecto, ejecuta `node --env-file=RUTA_PRIVADA scripts/run-next.mjs --production` desde el directorio del portal. Mantén la demo local y usa una base distinta para la operación real.
-3. Registra `/api/whatsapp/webhook` en la app de Meta del piloto con el valor de `META_VERIFY_TOKEN`. Suscribe el campo `messages` para cada cuenta que corresponda. El servidor valida las notificaciones con `META_APP_SECRET` y enruta cada cambio según el ID de cuenta y el ID de número. [Webhooks de Meta](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/)
-4. Escribe desde un celular de prueba a ambos números y responde desde cada cuenta del portal. Comprueba que cada respuesta llega del número correcto y que los estados de entrega se actualizan. Da de alta la guía de cada negocio antes de entregar sus accesos.
+## Conectar WhatsApp Cloud API
+
+1. Cuando tengas las credenciales de Meta, configura `META_GRAPH_VERSION`, `META_APP_SECRET` y `META_VERIFY_TOKEN`. Para cada negocio que quieras conectar, completa `DISPLAY_PHONE`, `WABA_ID`, `PHONE_NUMBER_ID` y `ACCESS_TOKEN` con el prefijo `BUSINESS_A_` o `BUSINESS_B_`. Ambos números deben pertenecer a cuentas accesibles por la app de Meta del piloto. [WhatsApp Business Platform](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/)
+2. Despliega los cambios de entorno y registra el webhook del dominio del portal en `/api/whatsapp/webhook` con tu `META_VERIFY_TOKEN`. Suscribe el campo `messages` y la app a las cuentas de WhatsApp correspondientes. El servidor valida la firma y enruta cada cambio según el ID de cuenta y el ID de número. [Webhooks de Meta](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/)
+3. Escribe desde un celular de prueba a ambos números y responde desde cada cuenta del portal. Comprueba que cada respuesta llega del número correcto y que se actualizan los estados de entrega.
+
+En un servidor propio, también puedes usar `PORTAL_DB_PATH` con una ruta SQLite persistente fuera de la carpeta pública. Ejecuta `npm.cmd run build`, inicia el portal con `npm.cmd start` y conecta su puerto de loopback desde un proxy HTTPS. Para cargar un archivo privado de variables, usa `node --env-file=RUTA_PRIVADA scripts/run-next.mjs --production`.
 
 La bandeja envía texto cuando el contacto escribió dentro de las últimas 24 horas. Los adjuntos entrantes aparecen por tipo. La base de conocimiento es una guía para el equipo que atiende manualmente. El estado **Sin confirmación** indica que el proveedor pudo recibir el envío y se resolverá si llega un estado de entrega.

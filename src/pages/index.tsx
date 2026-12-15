@@ -88,7 +88,7 @@ function Workspace({ session, onEnd }: { session: Session; onEnd: (message: stri
   return <div className="portal">
     <aside className="sidebar">
       <Brand />
-      <div className="business"><strong>{session.name}</strong><span>{session.displayPhone}</span></div>
+      <div className="business"><strong>{session.name}</strong><span>{session.displayPhone || 'Número por configurar'}</span></div>
       <nav aria-label="Portal">
         <button type="button" aria-current={inbox ? 'page' : undefined} onClick={() => { setPage('inbox'); clearError(); }}>Conversaciones</button>
         <button type="button" aria-current={!inbox ? 'page' : undefined} onClick={() => { setShowKnowledge(true); setPage('knowledge'); clearError(); }}>Base de conocimiento</button>
@@ -102,6 +102,7 @@ function Workspace({ session, onEnd }: { session: Session; onEnd: (message: stri
         <div className="header-pills"><span className="pill manual">Atención manual</span>{session.demo && <span className="pill demo">Demo local</span>}</div>
       </div>
       {error && <p className="error notice" role="alert">{error}</p>}
+      {inbox && !session.connected && <p className="notice" role="status">WhatsApp está pendiente de conexión. Ya puedes editar la base de conocimiento de tu negocio.</p>}
       <Inbox visible={inbox} demo={session.demo} report={report} clearError={clearError} />
       {showKnowledge && <KnowledgeEditor visible={!inbox} report={report} clearError={clearError} />}
     </main>

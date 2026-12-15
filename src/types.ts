@@ -5,7 +5,7 @@ export interface Faq { question: string; answer: string }
 export type KnowledgeContent = Record<KnowledgeField, string> & { faqs: Faq[] };
 export interface Knowledge { content: KnowledgeContent; version: number }
 
-export interface Session { name: string; email: string; displayPhone: string; demo: boolean }
+export interface Session { name: string; email: string; displayPhone: string; demo: boolean; connected: boolean }
 
 export interface Contact {
   id: string;

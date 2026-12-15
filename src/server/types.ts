@@ -11,9 +11,16 @@ export interface Business {
   token?: string;
 }
 
-export type PortalConfig = { port: number; origin: string; dbPath: string; businesses: Business[] } & (
-  { demo: true } | { demo: false; graphVersion: string; appSecret: string; verifyToken: string }
-);
+export type DatabaseConfig = { kind: 'sqlite'; path: string } | { kind: 'postgres'; url: string };
+export interface MetaConfig { graphVersion: string; appSecret: string; verifyToken: string }
+export interface PortalConfig {
+  port: number;
+  origin: string;
+  database: DatabaseConfig;
+  businesses: Business[];
+  demo: boolean;
+  meta?: MetaConfig;
+}
 
 export interface ConversationRow extends Contact {
   business_id: string;

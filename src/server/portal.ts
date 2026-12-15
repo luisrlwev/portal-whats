@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { mkdirSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { dirname } from 'node:path';
 import { knowledgeFields } from '../types.ts';
 import type { Knowledge } from '../types.ts';
@@ -57,8 +58,8 @@ function knowledgeInput(value: unknown): Knowledge {
   return { version, content };
 }
 
-function seedDemo(store: ReturnType<typeof openStore>) {
-  store.seedDemo('a', { ...blankKnowledge(), services: 'Ramos de temporada, arreglos para eventos y entregas locales.',
+async function seedDemo(store: Awaited<ReturnType<typeof openStore>>) {
+  await store.seedDemo('a', { ...blankKnowledge(), services: 'Ramos de temporada, arreglos para eventos y entregas locales.',
     terms: 'Confirma disponibilidad y costo de entrega antes de aceptar el pedido.',
     quoting: 'Pregunta la fecha, la colonia de entrega y el presupuesto aproximado.',
     faqs: [{ question: '¿Hacen entregas?', answer: 'Sí, hacemos entregas locales. Compártenos tu colonia para confirmar la cobertura.' }] }, [
@@ -66,7 +67,7 @@ function seedDemo(store: ReturnType<typeof openStore>) {
     { contact: '12025550151', name: 'Diego Luna', texts: ['¿Tienen flores blancas disponibles esta semana?'], minutes: 23 },
     { contact: '12025550152', name: 'Renata Salas', texts: ['Gracias, el arreglo llegó perfecto.'], minutes: 75 },
   ]);
-  store.seedDemo('b', { ...blankKnowledge(), services: 'Servicio preventivo, revisión de frenos y diagnóstico mecánico.',
+  await store.seedDemo('b', { ...blankKnowledge(), services: 'Servicio preventivo, revisión de frenos y diagnóstico mecánico.',
     terms: 'Las reparaciones se cotizan después del diagnóstico.',
     quoting: 'Pregunta marca, modelo, año y qué problema presenta el vehículo.',
     faqs: [{ question: '¿Puedo agendar una revisión?', answer: 'Sí. Dinos qué vehículo tienes y qué horario te funciona.' }] }, [
@@ -76,23 +77,19 @@ function seedDemo(store: ReturnType<typeof openStore>) {
   ]);
 }
 
-export function createPortal(config: PortalConfig, { fetcher }: { fetcher?: typeof fetch } = {}) {
-  if (config.dbPath !== ':memory:') mkdirSync(dirname(config.dbPath), { recursive: true });
-  const store = openStore(config);
-  if (config.demo) seedDemo(store);
+export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?: typeof fetch } = {}) {
+  if (config.database.kind === 'sqlite' && config.database.path !== ':memory:') mkdirSync(dirname(config.database.path), { recursive: true });
+  const store = await openStore(config);
+  if (config.demo) await seedDemo(store);
   const whatsapp = createWhatsApp(store, config, fetcher);
   const businesses = new Map(config.businesses.map(business => [business.id, business]));
-  const attempts = new Map<string, { count: number; expires: number }>();
-
-  function rateLimit(req: IncomingMessage) {
-    const now = Date.now();
-    for (const [key, value] of attempts) if (value.expires <= now) attempts.delete(key);
-    const key = req.socket.remoteAddress ?? '';
-    const attempt = attempts.get(key) ?? { count: 0, expires: now + 5 * 60_000 };
-    if (++attempt.count > 30 || (!attempts.has(key) && attempts.size >= 5000)) {
+  async function rateLimit(req: IncomingMessage) {
+    const forwarded = process.env.VERCEL === '1' ? req.headers['x-vercel-forwarded-for'] : undefined;
+    const candidate = typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '';
+    const key = isIP(candidate) ? candidate : req.socket.remoteAddress ?? '';
+    if (!await store.recordLoginAttempt(key)) {
       throw new HttpError(429, 'Demasiados intentos. Vuelve a intentarlo en unos minutos.');
     }
-    attempts.set(key, attempt);
   }
 
   function setCookie(res: ServerResponse, token: string, maxAge: number) {
@@ -106,16 +103,17 @@ export function createPortal(config: PortalConfig, { fetcher }: { fetcher?: type
       const { pathname } = url;
       const method = req.method;
       if (!config.demo && pathname === '/api/whatsapp/webhook') {
+        if (!config.meta) throw new HttpError(503, 'La conexión con Meta está pendiente.');
         if (method === 'GET') {
-          if (url.searchParams.get('hub.mode') !== 'subscribe' || !matchesSecret(url.searchParams.get('hub.verify_token'), config.verifyToken) ||
+          if (url.searchParams.get('hub.mode') !== 'subscribe' || !matchesSecret(url.searchParams.get('hub.verify_token'), config.meta.verifyToken) ||
               !url.searchParams.has('hub.challenge')) throw new HttpError(403, 'Verificación inválida.');
           res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
           return res.end(url.searchParams.get('hub.challenge')!);
         }
         if (method === 'POST') {
           const body = await rawBody(req, maxWebhookBytes);
-          if (!validSignature(body, req.headers['x-hub-signature-256'], config.appSecret)) throw new HttpError(403, 'Firma inválida.');
-          whatsapp.ingest(parseJson(body));
+          if (!validSignature(body, req.headers['x-hub-signature-256'], config.meta.appSecret)) throw new HttpError(403, 'Firma inválida.');
+          await whatsapp.ingest(parseJson(body));
           return json(res, { ok: true });
         }
         throw new HttpError(405, 'Método no permitido.');
@@ -128,46 +126,46 @@ export function createPortal(config: PortalConfig, { fetcher }: { fetcher?: type
       }
       const token = req.headers.cookie?.match(new RegExp(`(?:^|;\\s*)${cookieName}=([0-9a-f]{64})(?:;|$)`))?.[1] ?? '';
       if (method === 'POST' && pathname === '/api/login') {
-        rateLimit(req);
+        await rateLimit(req);
         const input = objectFields(parseJson(await rawBody(req, 4000)));
         const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
         const password = typeof input.password === 'string' ? input.password : '';
-        const businessId = email.length <= 254 && password.length <= 256 && store.authenticate(email, password);
+        const businessId = email.length <= 254 && password.length <= 256 && await store.authenticate(email, password);
         if (!businessId) throw new HttpError(401, 'Correo o contraseña incorrectos.');
-        setCookie(res, store.startSession(businessId, token), 8 * 60 * 60);
+        setCookie(res, await store.startSession(businessId, token), 8 * 60 * 60);
         return json(res, { ok: true });
       }
       if (method === 'POST' && pathname === '/api/logout') {
-        store.endSession(token);
+        await store.endSession(token);
         setCookie(res, '', 0);
         return json(res, { ok: true });
       }
 
-      const businessId = store.session(token);
+      const businessId = await store.session(token);
       const business = businessId ? businesses.get(businessId) : undefined;
       if (!business) throw new HttpError(401, 'Inicia sesión para continuar.');
       if (method === 'GET' && pathname === '/api/session') {
         const { name, email, displayPhone } = business;
-        return json(res, { name, email, displayPhone, demo: config.demo });
+        return json(res, { name, email, displayPhone, demo: config.demo, connected: config.demo || Boolean(business.token && config.meta) });
       }
       if (method === 'GET' && pathname === '/api/conversations') {
-        return json(res, whatsapp.inbox(business.id, url.searchParams.get('before'), url.searchParams.get('pending') === '1'));
+        return json(res, await whatsapp.inbox(business.id, url.searchParams.get('before'), url.searchParams.get('pending') === '1'));
       }
       const conversation = pathname.match(/^\/api\/conversations\/([a-f0-9-]{36})(\/messages|\/simulate)?$/);
       if (conversation) {
         const [, id, action] = conversation;
-        if (method === 'GET' && !action) return json(res, whatsapp.thread(business.id, id, url.searchParams.get('before')));
+        if (method === 'GET' && !action) return json(res, await whatsapp.thread(business.id, id, url.searchParams.get('before')));
         if (method === 'POST' && action === '/messages') return json(res, await whatsapp.send(business, id, parseJson(await rawBody(req))));
         if (method === 'POST' && action === '/simulate' && config.demo) {
-          whatsapp.simulate(business.id, id, objectFields(parseJson(await rawBody(req))).body);
+          await whatsapp.simulate(business.id, id, objectFields(parseJson(await rawBody(req))).body);
           return json(res, { ok: true });
         }
       }
       if (pathname === '/api/knowledge') {
-        if (method === 'GET') return json(res, store.readKnowledge(business.id));
+        if (method === 'GET') return json(res, await store.readKnowledge(business.id));
         if (method === 'PUT') {
           const { version, content } = knowledgeInput(parseJson(await rawBody(req, 120_000)));
-          if (!store.saveKnowledge(business.id, version, content)) throw new HttpError(409, 'La guía cambió en otra sesión. Recarga antes de guardar.');
+          if (!await store.saveKnowledge(business.id, version, content)) throw new HttpError(409, 'La guía cambió en otra sesión. Recarga antes de guardar.');
           return json(res, { version: version + 1, content });
         }
       }
@@ -178,5 +176,5 @@ export function createPortal(config: PortalConfig, { fetcher }: { fetcher?: type
       return json(res, { error: 'El portal no pudo completar la solicitud.' }, 500);
     }
   }
-  return { handle, close: () => store.db.close() };
+  return { handle, close: store.close };
 }
