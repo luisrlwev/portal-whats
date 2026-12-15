@@ -9,6 +9,7 @@ import type { PortalConfig } from './types.ts';
 import { AccountError, businessSuspendedMessage, normalizeEmail, sessionLength } from './accounts.ts';
 import { blankKnowledge, openStore } from './store.ts';
 import { createWhatsApp, HttpError, matchesSecret, validSignature } from './whatsapp.ts';
+import { createMetaClient, decryptToken, encryptToken, isMetaId } from './meta.ts';
 
 const cookieName = 'portal_whats_session';
 const maxWebhookBytes = 2 * 1024 * 1024;
@@ -120,6 +121,8 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
   if (config.demo) await seedDemo(store);
   const whatsapp = createWhatsApp(store, config, fetcher);
   const connections = new Map(config.businesses.map(business => [business.id, business]));
+  const signup = config.meta?.signup;
+  const meta = config.meta && signup ? createMetaClient({ ...config.meta, signup }, fetcher) : undefined;
   async function rateLimit(req: IncomingMessage) {
     const forwarded = process.env.VERCEL === '1' ? req.headers['x-vercel-forwarded-for'] : undefined;
     const candidate = typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '';
@@ -230,7 +233,7 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
           if (!business) throw new HttpError(404, 'Negocio no encontrado.');
           const support = await store.accounts.openSupport(account.id, token, target);
           const { name, displayPhone } = business;
-          return json(res, { ...support, name, displayPhone, email: account.email, demo: config.demo, connected: isConnected(target) }, 201);
+          return json(res, { ...support, name, displayPhone, email: account.email, demo: config.demo, connected: await isConnected(target) }, 201);
         }
         if (method === 'POST' && (pathname === '/api/admin/businesses' || actionPath === '/invitations')) {
           const input = objectFields(parseJson(await rawBody(req, 4000)));
@@ -272,7 +275,44 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
       const connection = connections.get(business.id);
       if (method === 'GET' && pathname === '/api/session') {
         const { name, displayPhone } = business;
-        return json(res, { name, email: account.email, displayPhone, demo: config.demo, connected: isConnected(business.id), businessRole: account.role === 'member' && account.owner ? 'owner' : 'collaborator' });
+        return json(res, { name, email: account.email, displayPhone, demo: config.demo, connected: await isConnected(business.id), businessRole: account.role === 'member' && account.owner ? 'owner' : 'collaborator' });
+      }
+      if (pathname.startsWith('/api/whatsapp/connection')) {
+        if (account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede conectar WhatsApp.');
+        const actor = { id: account.id, businessId, sessionToken: token };
+        if (pathname === '/api/whatsapp/connection' && method === 'GET') {
+          const saved = signup && await store.whatsappConnections.read(businessId);
+          return json(res, {
+            status: saved ? (saved.subscribed ? 'connected' : 'pending') : 'disconnected',
+            displayPhone: saved?.displayPhone ?? '',
+            sdk: signup && config.meta ? { appId: signup.appId, configurationId: signup.configurationId, graphVersion: config.meta.graphVersion } : null,
+          });
+        }
+        if (!meta || !signup) throw new HttpError(503, 'La conexión con Meta aún no está habilitada.');
+        if (pathname === '/api/whatsapp/connection/start' && method === 'POST') {
+          return json(res, { attempt: await store.whatsappConnections.start(actor) });
+        }
+        if (pathname === '/api/whatsapp/connection/finish' && method === 'POST') {
+          const { attempt, code, wabaId, phoneId } = objectFields(parseJson(await rawBody(req, 8000)));
+          if (typeof attempt !== 'string' || !/^[a-f0-9]{64}$/.test(attempt) || typeof code !== 'string' ||
+              !/^[A-Za-z0-9._~-]{10,4096}$/.test(code) || !isMetaId(wabaId) || !isMetaId(phoneId)) {
+            throw new HttpError(400, 'Meta no devolvió los datos completos de la conexión.');
+          }
+          await store.whatsappConnections.claim(actor, attempt);
+          const asset = { wabaId, phoneId };
+          const authorized = await meta.authorize(code, asset);
+          const encryptedToken = encryptToken(authorized.token, signup.tokenKey, { businessId, ...asset });
+          await store.whatsappConnections.save(actor, { ...asset, displayPhone: authorized.displayPhone, encryptedToken });
+        } else if (pathname !== '/api/whatsapp/connection/retry' || method !== 'POST') {
+          throw new HttpError(404, 'Ruta no encontrada.');
+        }
+        const saved = await store.whatsappConnections.read(businessId);
+        if (!saved) throw new HttpError(404, 'El negocio aún no ha autorizado un número.');
+        if (!saved.subscribed) {
+          await meta.subscribe(saved.wabaId, decryptToken(saved.encryptedToken, signup.tokenKey, saved));
+          if (!await store.whatsappConnections.markSubscribed(saved)) throw new HttpError(409, 'La conexión cambió. Vuelve a cargar la página.');
+        }
+        return json(res, { status: 'connected', displayPhone: saved.displayPhone });
       }
       if (method === 'GET' && pathname === '/api/branding/logo') {
         const logo = await store.readLogo(business.id);
@@ -338,9 +378,10 @@ export async function createPortal(config: PortalConfig, { fetcher }: { fetcher?
   function invitationLink({ token, expiresAt }: { token: string; expiresAt: number }) {
     return { url: `${config.origin}/invitacion#${token}`, expiresAt };
   }
-  function isConnected(businessId: string) {
+  async function isConnected(businessId: string) {
     const connection = connections.get(businessId);
-    return Boolean(connection && (config.demo || (connection.token && config.meta)));
+    if (connection && (config.demo || (connection.token && config.meta))) return true;
+    return Boolean(signup && (await store.whatsappConnections.read(businessId))?.subscribed);
   }
   return { handle, close: store.close };
 }

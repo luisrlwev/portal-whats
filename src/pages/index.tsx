@@ -145,6 +145,7 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
         <button type="button" aria-current={page === 'knowledge' ? 'page' : undefined} onClick={() => { setShowKnowledge(true); setPage('knowledge'); clearError(); }}>Base de conocimiento</button>
         {owner && <button type="button" aria-current={page === 'team' ? 'page' : undefined} onClick={() => { setPage('team'); clearError(); }}>Equipo</button>}
         {owner && <button type="button" aria-current={page === 'branding' ? 'page' : undefined} onClick={() => { setPage('branding'); clearError(); }}>Personalización</button>}
+        {owner && !session.demo && <a className="sidebar-link" href="/conectar-whatsapp">Conectar WhatsApp</a>}
       </nav>
       <div className="sidebar-footer"><span>{session.email}</span><button type="button" disabled={loggingOut} onClick={() => void logout()}>{support ? 'Volver a administración' : 'Cerrar sesión'}</button></div>
     </aside>

@@ -5,6 +5,7 @@ import { PortalSetupError, startupDiagnostic } from './startup-error.ts';
 import { knowledgeBusinessNameLimit } from '../types.ts';
 import type { Branding, Knowledge, KnowledgeContent } from '../types.ts';
 import type { PortalConfig } from './types.ts';
+import { whatsappConnections, whatsappConnectionSchema } from './whatsapp-connections.ts';
 
 export const blankKnowledge = (): KnowledgeContent => ({ businessName: '', services: '', terms: '', quoting: '', tone: '', humanSupport: '', faqs: [] });
 
@@ -64,6 +65,7 @@ export async function openStore(config: PortalConfig) {
       if (postgres) await exec('CREATE SCHEMA IF NOT EXISTS portal_whats;');
       await exec(schema);
       await exec(accountSchema);
+      await exec(whatsappConnectionSchema);
       const businessColumns = postgres
         ? await all<{ name: string }>("SELECT column_name AS name FROM information_schema.columns WHERE table_schema='portal_whats' AND table_name='businesses'")
         : await all<{ name: string }>('PRAGMA table_info(businesses)');
@@ -138,6 +140,7 @@ export async function openStore(config: PortalConfig) {
   return {
     ...db,
     accounts: accountStore(db, JSON.stringify(blankKnowledge())),
+    whatsappConnections: whatsappConnections(db),
     business(businessId: string) {
       return get<{ id: string; name: string; displayPhone: string; suspended: boolean | number }>(`
         SELECT b.id, COALESCE(NULLIF(b.name, ''), b.id) AS name, b.display_phone AS "displayPhone", s.business_id IS NOT NULL AS suspended

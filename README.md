@@ -55,7 +55,14 @@ En una sola transacción, el comando cambia el correo de la cuenta del negocio y
 
 Puedes ejecutar la prueba contra PostgreSQL definiendo `PORTAL_TEST_DATABASE_URL` con una base de pruebas vacía y ejecutando `npm.cmd test`. La prueba crea sus dos cuentas de ejemplo, verifica la persistencia después de reiniciar el servidor y escribe datos de prueba en esa base.
 
-La conexión de números reales con Meta queda pendiente de configurar por negocio. La demo local permite probar la bandeja y responder con mensajes simulados.
+## Conectar un número que ya usa WhatsApp Business
+
+1. En la app de Meta de la agencia, agrega WhatsApp y crea una configuración de **Facebook Login for Business → WhatsApp Embedded Signup**. Autoriza `https://portal-whats.vercel.app` en **Allowed domains** y la página `https://portal-whats.vercel.app/conectar-whatsapp` en **Valid OAuth redirect URIs**. Prueba con una cuenta que tenga un rol en la app de Meta. Para dueños externos, completa la verificación de acceso como Tech Provider y solicita acceso avanzado a `whatsapp_business_management` y `whatsapp_business_messaging`. [Configurar Embedded Signup](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/implementation) · [Verificación de Tech Provider](https://developers.facebook.com/docs/development/release/tech-providers)
+2. En **Production** de Vercel, captura `META_APP_ID`, `META_APP_SECRET`, `META_GRAPH_VERSION` (por ejemplo `v27.0`), `META_VERIFY_TOKEN`, `META_WHATSAPP_TOKEN_KEY` y `META_WHATSAPP_CONFIG_ID`. El token de verificación lo eliges tú y debe tener al menos 24 caracteres. Genera una clave permanente de 32 bytes con `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`. Guarda los secretos en las variables sensibles de Vercel. La clave cifra los tokens que se guardan por negocio.
+3. Despliega el portal y registra `https://portal-whats.vercel.app/api/whatsapp/webhook` como callback del objeto `whatsapp_business_account`, usando tu `META_VERIFY_TOKEN`. Activa los campos `messages`, `smb_message_echoes` y `account_update`. [Webhooks de Coexistencia](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-business-app-users)
+4. El dueño abre **Conectar WhatsApp**, elige en Meta el número que ya usa en WhatsApp Business y completa la autorización. Para este piloto de mensajes nuevos, omite compartir el historial cuando Meta te lo pregunte. Prueba enviando un mensaje al negocio desde otro número y respondiendo una vez desde el portal y otra desde el celular.
+
+La demo local permite probar la bandeja y responder con mensajes simulados.
 
 En un servidor propio, también puedes usar `PORTAL_DB_PATH` con una ruta SQLite persistente fuera de la carpeta pública. Ejecuta `npm.cmd run build`, inicia el portal con `npm.cmd start` y conecta su puerto de loopback desde un proxy HTTPS. Para cargar un archivo privado de variables, usa `node --env-file=RUTA_PRIVADA scripts/run-next.mjs --production`.
 

@@ -12,7 +12,12 @@ export interface Business {
 }
 
 export type DatabaseConfig = { kind: 'sqlite'; path: string } | { kind: 'postgres'; url: string };
-export interface MetaConfig { graphVersion: string; appSecret: string; verifyToken: string }
+export interface MetaConfig {
+  graphVersion: string;
+  appSecret: string;
+  verifyToken: string;
+  signup?: { appId: string; configurationId: string; tokenKey: Buffer };
+}
 export interface PortalConfig {
   port: number;
   origin: string;

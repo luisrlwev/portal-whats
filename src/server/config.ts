@@ -1,7 +1,7 @@
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { PortalSetupError } from './startup-error.ts';
-import type { DatabaseConfig, PortalConfig } from './types.ts';
+import type { DatabaseConfig, MetaConfig, PortalConfig } from './types.ts';
 
 const root = process.cwd();
 
@@ -53,5 +53,19 @@ export function loadConfig({ demo = false, env = process.env } = {}): PortalConf
     database = { kind: 'sqlite', path: dbPath };
   }
 
-  return { demo: false, port, origin, database, businesses: [] };
+  let meta: MetaConfig | undefined;
+  // The signup configuration ID activates the integration once the deployment is ready.
+  const configurationId = env.META_WHATSAPP_CONFIG_ID?.trim();
+  if (configurationId) {
+    const appId = required('META_APP_ID');
+    const graphVersion = required('META_GRAPH_VERSION');
+    const appSecret = required('META_APP_SECRET');
+    const verifyToken = required('META_VERIFY_TOKEN');
+    const tokenKey = Buffer.from(required('META_WHATSAPP_TOKEN_KEY'), 'base64');
+    if (!/^\d{1,30}$/.test(appId) || !/^\d{1,30}$/.test(configurationId)) throw new PortalSetupError('Revisa los identificadores de la app y de Embedded Signup.');
+    if (!/^v\d{1,3}\.\d{1,3}$/.test(graphVersion)) throw new PortalSetupError('Revisa la versión de Graph API.');
+    if (verifyToken.length < 24 || tokenKey.length !== 32) throw new PortalSetupError('Revisa el token del webhook y la clave de cifrado de WhatsApp.');
+    meta = { graphVersion, appSecret, verifyToken, signup: { appId, configurationId, tokenKey } };
+  }
+  return { demo: false, port, origin, database, businesses: [], meta };
 }

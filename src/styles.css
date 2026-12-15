@@ -47,9 +47,10 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .business { display: grid; gap: .2rem; padding: .85rem; border: 1px solid #4d675b; border-radius: 11px; overflow-wrap: anywhere; }
 .business span, .sidebar-footer span { color: #cee1d8; }
 .sidebar nav { display: grid; gap: .35rem; }
-.sidebar button { color: inherit; text-align: left; background: transparent; }
-.sidebar button:hover, .sidebar button[aria-current] { background: #325849; }
-.sidebar button:focus-visible { outline-color: #cef0dc; }
+.sidebar button, .sidebar-link { color: inherit; text-align: left; background: transparent; }
+.sidebar-link { border-radius: 9px; padding: .58rem .85rem; font-weight: 600; text-decoration: none; }
+.sidebar button:hover, .sidebar button[aria-current], .sidebar-link:hover { background: #325849; }
+.sidebar button:focus-visible, .sidebar-link:focus-visible { outline-color: #cef0dc; }
 .sidebar-footer { margin-top: auto; display: grid; gap: .45rem; overflow-wrap: anywhere; }
 .sidebar-footer button { justify-self: start; }
 .portal-custom {
@@ -59,7 +60,7 @@ label { display: grid; gap: .45rem; font-weight: 600; }
   --portal-tint: color-mix(in srgb, var(--portal-accent) 14%, white);
 }
 .portal-custom .sidebar { background: var(--portal-deep); }
-.portal-custom .sidebar button:hover, .portal-custom .sidebar button[aria-current] { background: color-mix(in srgb, var(--portal-deep) 85%, white); }
+.portal-custom .sidebar button:hover, .portal-custom .sidebar button[aria-current], .portal-custom .sidebar-link:hover { background: color-mix(in srgb, var(--portal-deep) 85%, white); }
 .portal-custom .primary { background: var(--portal-accent); color: var(--portal-accent-text); box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 28%, transparent); }
 .portal-custom .primary:not(:disabled):hover { background: var(--portal-accent); box-shadow: inset 0 0 0 2px currentColor; }
 .portal-custom .filters button[aria-pressed="true"], .portal-custom .conversation:hover, .portal-custom .conversation[aria-current], .portal-custom .message.out { background: var(--portal-tint); }
