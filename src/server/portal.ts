@@ -2,7 +2,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { mkdirSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { dirname } from 'node:path';
-import { brandingLogoMaxBytes, knowledgeBusinessNameLimit, knowledgeFields } from '../types.ts';
+import { knowledgeBusinessNameLimit, knowledgeFields } from '../types.ts';
+import { brandingLogoDimensions, brandingLogoUploadMaxBytes, hasLogoImageHeader } from '../branding-logo.ts';
 import { objectFields } from './types.ts';
 import type { PortalConfig } from './types.ts';
 import { AccountError, businessSuspendedMessage, normalizeEmail, sessionLength } from './accounts.ts';
@@ -11,7 +12,7 @@ import { createWhatsApp, HttpError, matchesSecret, validSignature } from './what
 
 const cookieName = 'portal_whats_session';
 const maxWebhookBytes = 2 * 1024 * 1024;
-const maxLogoEncodedLength = Math.ceil(brandingLogoMaxBytes / 3) * 4;
+const maxLogoEncodedLength = Math.ceil(brandingLogoUploadMaxBytes / 3) * 4;
 const supportRoute = /^\/api\/admin\/support\/([a-f0-9-]{36})(\/close|\/knowledge|\/branding(?:\/logo)?|\/conversations(?:\/[a-f0-9-]{36})?)$/;
 
 function json(res: ServerResponse, value: unknown, status = 200) {
@@ -50,19 +51,14 @@ async function brandingInput(value: unknown) {
 
 async function normalizeLogo(logo: unknown) {
   if (logo === null || logo === undefined) return logo;
-  const invalidLogo = 'Elige una imagen PNG, JPG o WebP válida de hasta 2 MB.';
+  const invalidLogo = 'No se pudo procesar el logotipo. Elige una imagen PNG, JPG o WebP válida.';
   if (typeof logo !== 'string' || logo.length > maxLogoEncodedLength) throw new HttpError(400, invalidLogo);
   const image = Buffer.from(logo, 'base64');
-  if (image.length > brandingLogoMaxBytes || image.toString('base64') !== logo) throw new HttpError(400, invalidLogo);
-  const header = image.subarray(0, 12);
-  const png = header.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
-  const jpeg = header.subarray(0, 3).toString('hex') === 'ffd8ff';
-  const webp = header.subarray(0, 4).toString('ascii') === 'RIFF' && header.subarray(8).toString('ascii') === 'WEBP';
-  if (!png && !jpeg && !webp) throw new HttpError(400, invalidLogo);
+  if (image.length > brandingLogoUploadMaxBytes || image.toString('base64') !== logo || !hasLogoImageHeader(image)) throw new HttpError(400, invalidLogo);
   const { default: sharp } = await import('sharp');
   try {
     const resized = await sharp(image, { limitInputPixels: 16_777_216 }).rotate().resize({
-      width: 320, height: 192, fit: 'inside', withoutEnlargement: true,
+      ...brandingLogoDimensions, fit: 'inside', withoutEnlargement: true,
     }).png().toBuffer();
     return resized.toString('base64');
   } catch { throw new HttpError(400, invalidLogo); }

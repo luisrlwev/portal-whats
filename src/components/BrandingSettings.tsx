@@ -2,7 +2,8 @@ import Image from 'next/image';
 import { useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { request } from '../client/api.ts';
-import { brandingLogoMaxBytes } from '../types.ts';
+import { brandingLogoMaxBytes } from '../branding-logo.ts';
+import { encodeLogo } from '../client/branding-logo.ts';
 import type { Branding } from '../types.ts';
 
 interface Props {
@@ -28,7 +29,7 @@ export function BrandingSettings({ branding, onSave, report, clearError }: Props
     if (!file.size || file.size > brandingLogoMaxBytes) {
       event.currentTarget.value = '';
       setLogo(undefined);
-      report(new Error('Elige una imagen PNG, JPG o WebP válida de hasta 2 MB.'));
+      report(new Error('Elige una imagen PNG, JPG o WebP válida de hasta 5 MB.'));
       return;
     }
     setLogo(file);
@@ -67,7 +68,7 @@ export function BrandingSettings({ branding, onSave, report, clearError }: Props
           alt="Logotipo actual" width={144} height={64} unoptimized />}
         <label>Logotipo<input type="file" name="logo" ref={logoInput} accept="image/png,image/jpeg,image/webp"
           aria-describedby="logo-formats" onChange={chooseLogo} /></label>
-        <p id="logo-formats">PNG, JPG o WebP de hasta 2 MB.</p>
+        <p id="logo-formats">PNG, JPG o WebP de hasta 5 MB.</p>
         {(branding.hasLogo || logo !== undefined) && <div><button type="button" className="secondary" onClick={() => {
           clearError();
           setStatus('');
@@ -78,16 +79,4 @@ export function BrandingSettings({ branding, onSave, report, clearError }: Props
       <div className="branding-actions"><button className="primary" disabled={!changed}>Guardar cambios</button><span role="status">{status}</span></div>
     </fieldset>
   </form>;
-}
-
-function encodeLogo(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener('load', () => {
-      if (typeof reader.result === 'string') resolve(reader.result.slice(reader.result.indexOf(',') + 1));
-      else reject(new Error('No se pudo leer el logotipo.'));
-    }, { once: true });
-    reader.addEventListener('error', () => reject(new Error('No se pudo leer el logotipo.')), { once: true });
-    reader.readAsDataURL(file);
-  });
 }
