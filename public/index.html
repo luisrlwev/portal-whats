@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Portal WhatsApp</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main id="login-view" class="login-shell" hidden>
+    <section class="login-intro">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">…</span> Portal WhatsApp</div>
+      <h1>Atiende a tus clientes desde una sola bandeja.</h1>
+      <p>Consulta tus conversaciones y ten a la mano la información de tu negocio.</p>
+    </section>
+    <section class="login-card">
+      <h2>Iniciar sesión</h2>
+      <form id="login-form">
+        <label>Correo electrónico<input name="email" type="email" autocomplete="username" maxlength="254" required></label>
+        <label>Contraseña<input name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+        <button class="primary" type="submit">Entrar</button>
+        <p id="login-error" class="error" role="alert" hidden></p>
+      </form>
+      <div id="demo-accounts" class="demo-accounts" hidden>
+        <p>Probar con una cuenta demo</p>
+        <div class="accounts">
+          <button class="secondary" type="button" data-demo="flores@piloto.example">Flor de Marea</button>
+          <button class="secondary" type="button" data-demo="taller@piloto.example">Taller Horizonte</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="portal" class="portal" hidden>
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">…</span> Portal WhatsApp</div>
+      <div class="business"><strong id="business"></strong><span id="phone"></span></div>
+      <nav aria-label="Portal">
+        <button id="nav-inbox" type="button" aria-current="page">Conversaciones</button>
+        <button id="nav-knowledge" type="button">Base de conocimiento</button>
+      </nav>
+      <div class="sidebar-footer"><span id="account"></span><button id="logout" type="button">Cerrar sesión</button></div>
+    </aside>
+
+    <main class="workspace">
+      <div class="workspace-header">
+        <div><h1 id="page-title">Conversaciones</h1><p id="page-description">Recibe y responde los mensajes de tu negocio.</p></div>
+        <div class="header-pills"><span class="pill manual">Atención manual</span><span id="demo-mode" class="pill demo" hidden>Demo local</span></div>
+      </div>
+      <p id="portal-error" class="error notice" role="alert" hidden></p>
+      <section id="inbox-view" class="inbox" aria-label="Bandeja">
+        <div class="inbox-list">
+          <div class="filters" aria-label="Filtrar conversaciones">
+            <button id="all" type="button" aria-pressed="true">Todas</button>
+            <button id="pending" type="button" aria-pressed="false">Piden atención <span id="pending-count">0</span></button>
+          </div>
+          <div id="conversation-list" class="conversation-list"></div>
+          <button id="more-conversations" class="secondary more" type="button" hidden>Cargar más</button>
+        </div>
+        <div class="chat">
+          <div id="chat-empty" class="empty-chat">Selecciona una conversación.</div>
+          <div id="chat-panel" class="chat-panel" hidden>
+            <header class="chat-header">
+              <button id="back" type="button" class="secondary back">Volver</button>
+              <div id="chat-avatar" class="avatar" aria-hidden="true"></div>
+              <div class="chat-person"><h2 id="chat-name"></h2><span id="chat-contact"></span></div>
+              <button id="simulate" class="secondary" type="button" hidden>Simular mensaje</button>
+            </header>
+            <p id="chat-handoff" class="handoff" hidden>Este contacto pidió hablar con una persona.</p>
+            <div id="message-log" class="messages" role="log" aria-label="Historial de la conversación" tabindex="0">
+              <button id="more-messages" class="secondary more" type="button" hidden>Ver anteriores</button>
+              <div id="message-list"></div>
+            </div>
+            <form id="reply-form" class="composer">
+              <p id="reply-status" role="status" hidden></p>
+              <div class="reply-row">
+                <label class="sr-only" for="reply">Tu respuesta</label>
+                <textarea id="reply" placeholder="Escribe tu respuesta…" rows="2" maxlength="4096" required></textarea>
+                <button type="submit" class="primary">Enviar</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <section id="knowledge-view" aria-label="Base de conocimiento" hidden>
+        <form id="knowledge-form" class="knowledge-card" hidden>
+          <div class="knowledge-fields">
+            <label>Servicios, productos y enlaces<textarea name="services" maxlength="3000" rows="4"></textarea></label>
+            <label>Condiciones comerciales<textarea name="terms" maxlength="3000" rows="4"></textarea></label>
+            <label>Qué preguntar para cotizar<textarea name="quoting" maxlength="3000" rows="4"></textarea></label>
+            <label>Tono de atención<textarea name="tone" maxlength="3000" rows="4"></textarea></label>
+            <label>Cuándo canalizar al equipo<textarea name="humanSupport" maxlength="3000" rows="3"></textarea></label>
+          </div>
+          <div class="faq-head"><h2>Preguntas frecuentes</h2><button id="add-faq" class="secondary" type="button">Agregar pregunta</button></div>
+          <div id="faq-list"></div>
+          <footer class="knowledge-footer"><span id="knowledge-status" role="status"></span><button type="submit" class="primary">Guardar cambios</button></footer>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="demo-dialog">
+    <form id="demo-form">
+      <h2>Simular mensaje entrante</h2>
+      <label>Mensaje del contacto<textarea name="body" rows="3" maxlength="4096" required>Hola, ¿puedo hablar con una persona?</textarea></label>
+      <p id="demo-error" class="error" role="alert" hidden></p>
+      <div class="dialog-actions"><button id="cancel-demo" type="button" class="secondary">Cancelar</button><button type="submit" class="primary">Recibir mensaje</button></div>
+    </form>
+  </dialog>
+  <p id="boot-error" class="error notice" role="alert" hidden></p>
+</body>
+</html>

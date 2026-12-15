@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import { createHmac, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import test from 'node:test';
+import { createPortal } from '../server.mjs';
+
+test('dos negocios completan atención manual y mantienen separados la conexión, el historial y la guía', async t => {
+  const origin = 'https://portal.example';
+  const appSecret = 'test-only-secret';
+  const verifyToken = 'test-only-webhook-verification-token';
+  const businesses = [
+    { id: 'a', name: 'Negocio A', email: 'a@piloto.example', password: 'demo-pass-A-123456', displayPhone: '+1 202 555 0101', wabaId: '101', phoneId: '201', token: 'fixture-A' },
+    { id: 'b', name: 'Negocio B', email: 'b@piloto.example', password: 'demo-pass-B-123456', displayPhone: '+1 202 555 0102', wabaId: '102', phoneId: '202', token: 'fixture-B' },
+  ];
+  const sent = [];
+  let nextFailure;
+  const server = createPortal({ demo: false, origin, appSecret, verifyToken, graphVersion: 'v27.0', businesses, dbPath: ':memory:' }, {
+    async fetcher(url, options) {
+      sent.push({ url, token: options.headers.authorization, body: JSON.parse(options.body) });
+      if (nextFailure === 'timeout') {
+        nextFailure = null;
+        throw new Error('Tiempo agotado');
+      }
+      return Response.json({ messages: [{ id: `fixture-out-${sent.length}` }] });
+    },
+  });
+  t.after(async () => { server.close(); await once(server, 'close'); });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  async function request(path, { method = 'GET', input, cookie, headers = {}, status = 200 } = {}) {
+    const response = await fetch(`${base}${path}`, { method, headers: { origin, ...(cookie && { cookie }),
+      ...(input !== undefined && { 'content-type': 'application/json' }), ...headers }, body: input === undefined ? undefined : JSON.stringify(input) });
+    const payload = (response.headers.get('content-type') ?? '').includes('json') ? await response.json() : await response.text();
+    assert.equal(response.status, status, JSON.stringify(payload));
+    return { payload, cookie: response.headers.get('set-cookie') };
+  }
+
+  const challenge = await request(`/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=${verifyToken}&hub.challenge=hello`);
+  assert.equal(challenge.payload, 'hello');
+  await request('/api/conversations', { status: 401 });
+  const cookies = [];
+  for (const business of businesses) {
+    const { cookie } = await request('/api/login', { method: 'POST', input: { email: business.email, password: business.password } });
+    assert.match(cookie, /HttpOnly; SameSite=Strict; Secure/);
+    cookies.push(cookie.split(';')[0]);
+    assert.deepEqual((await request('/api/session', { cookie: cookies.at(-1) })).payload,
+      { name: business.name, email: business.email, displayPhone: business.displayPhone, demo: false });
+  }
+
+  const entry = (business, messages, statuses = []) => ({ id: business.wabaId, changes: [{ field: 'messages', value: {
+    metadata: { phone_number_id: business.phoneId }, contacts: [{ wa_id: '12025550150', profile: { name: 'Mariana' } }], messages, statuses,
+  } }] });
+  const inbound = (body, id = randomUUID(), timestamp = Math.floor(Date.now() / 1000) - 5) =>
+    ({ from: '12025550150', id, type: 'text', timestamp: String(timestamp), text: { body } });
+  async function webhook(entry, status = 200, secret = appSecret) {
+    const input = { object: 'whatsapp_business_account', entry };
+    const signature = `sha256=${createHmac('sha256', secret).update(JSON.stringify(input)).digest('hex')}`;
+    await request('/api/whatsapp/webhook', { method: 'POST', input, status, headers: { 'x-hub-signature-256': signature } });
+  }
+  await webhook([entry(businesses[0], [inbound('Mensaje con firma incorrecta')])], 403, 'secret-incorrecto');
+  const incoming = [entry(businesses[0], [inbound('Quiero hablar con una persona')]), entry(businesses[1], [inbound('Mensaje de B')]),
+    entry({ ...businesses[0], phoneId: businesses[1].phoneId }, [inbound('Combinación sin conexión')])];
+  await webhook(incoming);
+  await webhook(incoming);
+  assert.equal(sent.length, 0);
+
+  const [cookieA, cookieB] = cookies;
+  const [inboxA, inboxB] = await Promise.all(cookies.map(async cookie => (await request('/api/conversations', { cookie })).payload));
+  assert.equal(inboxA.humanPending, 1);
+  assert.equal(inboxB.humanPending, 0);
+  assert.equal(inboxA.conversations.length, 1);
+  assert.equal(inboxB.conversations.length, 1);
+  const [chatA, chatB] = [inboxA, inboxB].map(inbox => `/api/conversations/${inbox.conversations[0].id}`);
+  assert.notEqual(chatA, chatB);
+  assert.equal((await request(chatA, { cookie: cookieA })).payload.messages.length, 1);
+  assert.equal((await request(chatB, { cookie: cookieB })).payload.messages[0].body, 'Mensaje de B');
+  await request(chatB, { cookie: cookieA, status: 404 });
+  await request(chatA, { cookie: cookieB, status: 404 });
+  await request(`${chatB}/messages`, { cookie: cookieA, method: 'POST', status: 404, input: { requestId: randomUUID(), body: 'Hola' } });
+
+  const initial = (await request('/api/knowledge', { cookie: cookieA })).payload;
+  for (const [index, cookie] of cookies.entries()) {
+    const input = { ...initial, content: { ...initial.content, services: `Guía ${index}`, faqs: [{ question: '¿Qué ofrecen?', answer: `Respuesta ${index}` }] } };
+    await request('/api/knowledge', { cookie, method: 'PUT', input });
+    await request('/api/knowledge', { cookie, method: 'PUT', input, status: 409 });
+  }
+  assert.equal((await request('/api/knowledge', { cookie: cookieA })).payload.content.services, 'Guía 0');
+  assert.equal((await request('/api/knowledge', { cookie: cookieB })).payload.content.faqs[0].answer, 'Respuesta 1');
+
+  const reply = { requestId: randomUUID(), body: 'Respuesta manual' };
+  const first = (await request(`${chatA}/messages`, { cookie: cookieA, method: 'POST', input: reply })).payload;
+  assert.equal(first.status, 'accepted');
+  assert.deepEqual((await request(`${chatA}/messages`, { cookie: cookieA, method: 'POST', input: reply })).payload, first);
+  assert.equal((await request('/api/conversations?pending=1', { cookie: cookieA })).payload.humanPending, 0);
+  nextFailure = 'timeout';
+  const second = (await request(`${chatB}/messages`, { cookie: cookieB, method: 'POST', input: reply })).payload;
+  assert.equal(second.status, 'unknown');
+  assert.equal(sent.length, 2);
+  for (const [index, message] of sent.entries()) {
+    assert.equal(message.body.to, '12025550150');
+    assert.match(message.url, new RegExp(`/${businesses[index].phoneId}/messages$`));
+    assert.equal(message.token, `Bearer ${businesses[index].token}`);
+  }
+
+  const status = { id: 'fixture-out-2', biz_opaque_callback_data: second.id, status: 'read' };
+  await webhook([entry(businesses[0], [], [status])]);
+  assert.equal((await request(chatB, { cookie: cookieB })).payload.messages.at(-1).status, 'unknown');
+  await webhook([entry(businesses[1], [], [status, { ...status, status: 'delivered' }])]);
+  assert.equal((await request(chatB, { cookie: cookieB })).payload.messages.at(-1).status, 'read');
+
+  const expired = { ...inbound('Mensaje anterior', randomUUID(), Math.floor(Date.now() / 1000) - 90_000), from: '12025550152' };
+  await webhook([entry(businesses[0], [expired])]);
+  const expiredId = (await request('/api/conversations', { cookie: cookieA })).payload.conversations.find(row => row.contact === expired.from).id;
+  await request(`/api/conversations/${expiredId}/messages`, { cookie: cookieA, method: 'POST', input: reply, status: 409 });
+
+  const usernameEvent = { ...inbound('Hola desde un nombre de usuario'), from: undefined, from_user_id: 'MX.123456789' };
+  const usernameEntry = entry(businesses[0], [usernameEvent]);
+  usernameEntry.changes[0].value.contacts = [{ user_id: usernameEvent.from_user_id, profile: { username: 'cliente', name: 'Cliente' } }];
+  await webhook([usernameEntry]);
+  const usernameChat = (await request('/api/conversations', { cookie: cookieA })).payload.conversations.find(row => row.contact_username === 'cliente');
+  assert.equal(usernameChat.contact_phone, null);
+  await request(`/api/conversations/${usernameChat.id}/messages`, { cookie: cookieA, method: 'POST', input: reply });
+  assert.equal(sent.at(-1).body.recipient, usernameEvent.from_user_id);
+  assert.equal(sent.at(-1).body.to, undefined);
+  await request('/api/logout', { cookie: cookieA, method: 'POST', input: {} });
+  await request('/api/knowledge', { cookie: cookieA, status: 401 });
+  await request('/api/knowledge', { cookie: cookieB });
+});
