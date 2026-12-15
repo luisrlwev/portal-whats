@@ -8,12 +8,20 @@ export class ApiError extends Error {
 }
 
 export async function request<T>(path: string, method = 'GET', input?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`/api${path}`, {
-    method, signal, cache: 'no-store',
-    ...(method !== 'GET' && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(input ?? {}) }),
-  });
-  const value = await response.json();
-  if (!response.ok) throw new ApiError(response.status, value.error ?? 'El portal no pudo completar la solicitud.');
+  const unavailable = 'El servicio del portal no está disponible por el momento.';
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method, signal, cache: 'no-store',
+      ...(method !== 'GET' && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(input ?? {}) }),
+    });
+  } catch (error) {
+    if (wasAborted(error)) throw error;
+    throw new ApiError(503, unavailable);
+  }
+  const value = await response.json().catch(() => null);
+  if (!response.ok) throw new ApiError(response.status, typeof value?.error === 'string' ? value.error : unavailable);
+  if (value === null) throw new ApiError(503, unavailable);
   return value as T;
 }
 

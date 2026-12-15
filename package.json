@@ -1,8 +1,7 @@
 {
   "name": "portal-whats",
   "private": true,
-  "type": "module",
-  "engines": { "node": ">=22.16" },
+  "engines": { "node": ">=22.16 <23" },
   "scripts": {
     "dev": "node scripts/run-next.mjs",
     "build": "next build",

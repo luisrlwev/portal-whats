@@ -1,5 +1,5 @@
 import Head from 'next/head';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Session } from '../types.ts';
 import { ApiError, errorMessage, request, wasAborted } from '../client/api.ts';
@@ -15,11 +15,14 @@ const demoAccounts = [
   { name: 'Taller Horizonte', email: 'taller@piloto.example', password: 'Taller-Piloto-2026!' },
 ];
 
-function Login({ demo, notice, onLogin }: { demo: boolean; notice: string; onLogin: (session: Session) => void }) {
+function Login({ demo, notice, onAttempt, onLogin }: { demo: boolean; notice: string; onAttempt: () => void; onLogin: (session: Session) => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [interactive, setInteractive] = useState(false);
+  useEffect(() => { setInteractive(true); }, []);
 
   async function login(email: string, password: string) {
+    onAttempt();
     setError('');
     setBusy(true);
     try {
@@ -46,10 +49,10 @@ function Login({ demo, notice, onLogin }: { demo: boolean; notice: string; onLog
     </section>
     <section className="login-card">
       <h2>Iniciar sesión</h2>
-      <form onSubmit={submit}>
+      <form method="post" action="/api/login" onSubmit={submit}>
         <label>Correo electrónico<input name="email" type="email" autoComplete="username" maxLength={254} required /></label>
         <label>Contraseña<input name="password" type="password" autoComplete="current-password" maxLength={256} required /></label>
-        <button className="primary" disabled={busy}>Entrar</button>
+        <button className="primary" disabled={!interactive || busy}>Entrar</button>
         {(error || notice) && <p className="error" role="alert">{error || notice}</p>}
       </form>
       {demo && <div className="demo-accounts"><p>Probar con una cuenta demo</p><div className="accounts">
@@ -106,31 +109,32 @@ function Workspace({ session, onEnd }: { session: Session; onEnd: (message: stri
 }
 
 export default function Home() {
-  const [ready, setReady] = useState(false);
   const [demo, setDemo] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [notice, setNotice] = useState('');
+  const initialSession = useRef<AbortController | null>(null);
 
   const endSession = useCallback((message: string) => { setSession(null); setNotice(message); }, []);
   useEffect(() => {
-    const controller = new AbortController();
-    async function boot() {
-      try {
-        const mode = await request<{ demo: boolean }>('/mode', 'GET', undefined, controller.signal);
-        setDemo(mode.demo);
-        setSession(await request<Session>('/session', 'GET', undefined, controller.signal));
-      } catch (error) {
-        if (!wasAborted(error) && !(error instanceof ApiError && error.status === 401)) setNotice(errorMessage(error));
-      } finally {
-        if (!controller.signal.aborted) setReady(true);
+    const mode = new AbortController();
+    const sessionCheck = new AbortController();
+    initialSession.current = sessionCheck;
+    const signal = (controller: AbortController) => AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
+    request<{ demo: boolean }>('/mode', 'GET', undefined, signal(mode)).then(value => {
+      if (!mode.signal.aborted) setDemo(value.demo);
+    }).catch(() => { /* Demo entry is optional, even if the API is offline. */ });
+    request<Session>('/session', 'GET', undefined, signal(sessionCheck)).then(value => {
+      if (!sessionCheck.signal.aborted) setSession(value);
+    }).catch(error => {
+      if (!sessionCheck.signal.aborted && !wasAborted(error) && !(error instanceof ApiError && error.status === 401)) {
+        setNotice(errorMessage(error));
       }
-    }
-    void boot();
-    return () => controller.abort();
+    });
+    return () => { mode.abort(); sessionCheck.abort(); };
   }, []);
 
   return <><Head><title>Portal WhatsApp</title><meta name="viewport" content="width=device-width, initial-scale=1" /></Head>
-    {ready ? session ? <Workspace key={session.email} session={session} onEnd={endSession} /> :
-      <Login demo={demo} notice={notice} onLogin={setSession} /> : <main className="empty-chat" role="status">Abriendo el portal…</main>}
+    {session ? <Workspace key={session.email} session={session} onEnd={endSession} /> :
+      <Login demo={demo} notice={notice} onAttempt={() => { initialSession.current?.abort(); setNotice(''); }} onLogin={setSession} />}
   </>;
 }

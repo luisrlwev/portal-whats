@@ -11,7 +11,7 @@ import { createWhatsApp, HttpError, matchesSecret, validSignature } from './what
 const cookieName = 'portal_whats_session';
 const maxWebhookBytes = 2 * 1024 * 1024;
 
-export function json(res: ServerResponse, value: unknown, status = 200) {
+function json(res: ServerResponse, value: unknown, status = 200) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(value));
 }
@@ -105,7 +105,6 @@ export function createPortal(config: PortalConfig, { fetcher }: { fetcher?: type
       const url = new URL(req.url ?? '/', config.origin);
       const { pathname } = url;
       const method = req.method;
-      if (method === 'GET' && pathname === '/api/mode') return json(res, { demo: config.demo });
       if (!config.demo && pathname === '/api/whatsapp/webhook') {
         if (method === 'GET') {
           if (url.searchParams.get('hub.mode') !== 'subscribe' || !matchesSecret(url.searchParams.get('hub.verify_token'), config.verifyToken) ||

@@ -13,7 +13,11 @@ Desde `C:\xampp\htdocs\portal-whats`, ejecuta `npm.cmd ci` y luego `npm.cmd run 
 
 `npm.cmd run typecheck` comprueba TypeScript y `npm.cmd run build` genera la compilación de producción. `npm.cmd test` verifica el recorrido desde la API con eventos firmados y un proveedor simulado. Comprueba separación de accesos e historial, envío desde cada conexión, separación de las guías, manejo de reintentos y estados de entrega, identificación de contactos y cierre de pendientes.
 
-## Conexión con WhatsApp Cloud API
+## Vista pública en Vercel
+
+Despliega la raíz del repositorio con el framework Next.js y conserva la salida predeterminada de compilación. La portada contiene el formulario de acceso en el HTML estático. En Vercel, la API de modo funciona sin credenciales y el inicio de sesión avisa que falta almacenamiento persistente. La demo sigue disponible en el servidor local. Para operar con mensajes reales en Vercel, el backend necesita una base de datos externa persistente.
+
+## Conexión con WhatsApp Cloud API en un servidor con almacenamiento persistente
 
 1. Configura las variables de `.env.example` como secretos del servicio, o en un archivo de entorno privado. Para cada negocio necesitas nombre, correo, contraseña inicial única, número visible, ID de la cuenta de WhatsApp Business, ID del número y token de acceso con permiso de envío para ese número. Ambos números deben pertenecer a cuentas accesibles por la app de Meta del piloto. La contraseña y el correo se establecen al iniciar el servicio y cambiarlos invalida las sesiones de esa cuenta. [WhatsApp Business Platform](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/)
 2. Usa un dominio HTTPS exclusivo del portal como `PORTAL_ORIGIN` y una ruta persistente fuera del directorio público como `PORTAL_DB_PATH`. Ejecuta `npm.cmd run build`, inicia una instancia de `npm.cmd start` y conecta su puerto de loopback desde un proxy HTTPS de ese dominio. Si guardas la configuración fuera del proyecto, ejecuta `node --env-file=RUTA_PRIVADA scripts/run-next.mjs --production` desde el directorio del portal. Mantén la demo local y usa una base distinta para la operación real.
