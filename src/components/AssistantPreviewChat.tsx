@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, errorMessage, request } from '../client/api.ts';
 import { assistantContextLimit, assistantContextMessageLimit, assistantQuestionLimit } from '../types.ts';
 import type { AssistantMessage, AssistantReply } from '../types.ts';
+import { LinkedText } from './LinkedText.tsx';
 
 interface PreviewTurn { question: string; answer: AssistantReply }
 
@@ -69,7 +70,7 @@ export function AssistantPreviewChat({ visible, report }: { visible: boolean; re
         <div className="message out"><strong>Tú</strong><p>{question}</p></div>
         <div className="message">
           <strong>Asistente</strong>
-          <p>{answer.reply}</p>
+          <p><LinkedText text={answer.reply} /></p>
           {answer.handoff && <small>En WhatsApp, esta respuesta solicitaría atención humana.</small>}
         </div>
       </div>)}

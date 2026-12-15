@@ -11,9 +11,13 @@ export async function request<T>(path: string, method = 'GET', input?: unknown, 
   const unavailable = 'El servicio del portal no está disponible por el momento.';
   let response: Response;
   try {
+    const upload = input instanceof Blob;
     response = await fetch(`/api${path}`, {
       method, signal, cache: 'no-store',
-      ...(method !== 'GET' && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(input ?? {}) }),
+      ...(method !== 'GET' && {
+        headers: { 'content-type': upload ? 'application/octet-stream' : 'application/json' },
+        body: upload ? input : JSON.stringify(input ?? {}),
+      }),
     });
   } catch (error) {
     if (wasAborted(error)) throw error;

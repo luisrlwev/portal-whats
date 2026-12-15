@@ -106,6 +106,7 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .message { justify-self: start; max-width: min(84%, 36rem); background: white; padding: .55rem .7rem .45rem; border-radius: 3px 11px 11px 11px; border: 1px solid var(--line); }
 .message.out { justify-self: end; background: #d7eddf; border-radius: 11px 3px 11px 11px; }
 .message p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.text-link { color: #175847; text-decoration: underline; text-underline-offset: .13em; overflow-wrap: anywhere; }
 .message time { display: block; text-align: right; margin-top: .2rem; }
 .composer { padding: .7rem 1rem; border-top: 1px solid var(--line); background: white; }
 .reply-row { display: flex; align-items: flex-end; gap: .6rem; }
@@ -159,7 +160,10 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .usage-table tfoot { font-weight: 700; }
 .usage-table small { display: block; color: var(--muted); font-weight: 400; }
 .usage-report > p { color: var(--muted); }
-.faq-add { display: grid; gap: .8rem; margin-top: 1rem; }
+.faq-add { margin-top: 1rem; }
+.faq-add-fields, .faq-file { display: grid; gap: .65rem; }
+.faq-file-name { display: flex; gap: .55rem; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }
+.faq-help { margin-top: .35rem; color: var(--muted); font-size: .9rem; }
 .faq-add .knowledge-footer { margin-top: 0; }
 .danger { color: #842d27; }
 .danger:not(:disabled):hover { background: #fff0ed; }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorMessage, request } from '../client/api.ts';
+import { LinkedText } from './LinkedText.tsx';
 import type { Contact, InboxPage, Message, ReplyInput, ReplyResult, ThreadPage } from '../types.ts';
 
 const clock = new Intl.DateTimeFormat('es-MX', { hour: 'numeric', minute: '2-digit' });
@@ -274,7 +275,7 @@ function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInb
 
 function ChatMessage({ message }: { message: Message }) {
   return <div className={`message ${message.direction}`}>
-    <p>{message.body || media[message.kind] || 'Mensaje sin texto'}</p>
+    <p><LinkedText text={message.body || media[message.kind] || 'Mensaje sin texto'} /></p>
     <time dateTime={new Date(message.occurred_at).toISOString()}>{[message.author === 'ai' ? 'IA' : '', fullDate.format(message.occurred_at), delivery[message.status]].filter(Boolean).join(' · ')}</time>
   </div>;
 }

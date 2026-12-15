@@ -4,6 +4,16 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { createPortal } from '../src/server/portal.ts';
+import { textLinks } from '../src/client/links.ts';
+
+test('convierte URL de mapas en enlaces HTTP sin incluir la puntuación del mensaje', () => {
+  const url = 'https://www.google.com/maps/search/?api=1&query=CDMX%2C%20México';
+  assert.deepEqual(textLinks(`Ubicación (${url}).`), [
+    { text: 'Ubicación (' }, { text: url, href: new URL(url).href }, { text: ').' },
+  ]);
+  const unsafe = 'javascript:alert(1) https://usuario@ejemplo.mx';
+  assert.deepEqual(textLinks(unsafe), [{ text: unsafe }]);
+});
 
 test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin duplicar respuestas', async t => {
   const origin = 'https://portal.example';
@@ -34,7 +44,9 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
       const handoff = input.question === 'Tema fuera de la guía';
       const reply = input.question === '¿Y el sábado?' && input.context[0]?.body === '¿Cuál es su horario?'
         ? 'El sábado atendemos de 10 a 2.' : input.guide.faqs[0].answer;
-      const answer = JSON.stringify({ reply, handoff });
+      const isMenu = input.question === '¿Me compartes el menú?';
+      const attachmentKey = isMenu ? input.guide.faqs.find(faq => faq.archivo)?.archivo.clave ?? null : null;
+      const answer = JSON.stringify({ reply: isMenu ? 'Aquí tienes nuestro menú.' : reply, handoff, attachmentKey });
       return Response.json({ status: 'completed', model: input.question === 'Otro modelo' ? 'modelo-de-prueba' : 'gpt-6.1-terra',
         usage: { input_tokens: 1400, output_tokens: 75, input_tokens_details: { cached_tokens: 500, cache_write_tokens: 200,
           cache_write_tokens_details: { ttl_30m_tokens: 150, ttl_12h_tokens: 50 } } },
@@ -166,4 +178,48 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
     cachedTokens: 1000, outputTokens: 150, estimatedNanoUsd: 1_412_500, unpricedRequests: 1 }]);
   const { data: [old] } = await request(`${path}/usage?month=2000-01`, { cookie: cookieA });
   assert.equal(old.previewRequests + old.automaticRequests, 0);
+
+  const pdf = Buffer.from('%PDF-1.4\nMenú de prueba\n%%EOF');
+  const target = `${base}/knowledge/faq-files?name=${encodeURIComponent('Menú del día.pdf')}`;
+  const stage = (body, cookie = collaborator, requestOrigin = origin) => fetch(target, {
+    method: 'POST', headers: { origin: requestOrigin, cookie, 'content-type': 'application/octet-stream' }, body,
+  });
+  assert.equal((await stage(pdf, '', origin)).status, 401);
+  assert.equal((await stage(pdf, collaborator, 'https://otro.example')).status, 403);
+  assert.equal((await stage('No es un PDF')).status, 400);
+  const uploaded = await stage(pdf);
+  assert.equal(uploaded.status, 201);
+  const attachment = await uploaded.json();
+  const filePath = `/faq-files/${attachment.id}`;
+  await request(filePath, { status: 404 });
+
+  const { data: guideB } = await request('/knowledge', { cookie: cookieB });
+  const menu = { question: '¿Me compartes el menú?', answer: '', attachment: { ...attachment, name: 'ignorar.pdf' } };
+  await post('/knowledge/faqs', cookieB, { ...menu, version: guideB.version }, 400);
+  const { data: guideA } = await request('/knowledge', { cookie: cookieA });
+  const { data: withMenu } = await post('/knowledge/faqs', collaborator, { ...menu, version: guideA.version }, 201);
+  assert.deepEqual(withMenu.content.faqs.at(-1).attachment, attachment);
+  const file = await fetch(base + filePath);
+  assert.equal(file.status, 200);
+  assert.equal(file.headers.get('content-type'), 'application/pdf');
+  assert.match(file.headers.get('content-disposition'), /^attachment;/);
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), pdf);
+  assert.equal((await fetch(base + filePath, { method: 'HEAD' })).status, 200);
+
+  const { data: preview } = await post(`${path}/preview`, cookieA, { question: menu.question });
+  assert.deepEqual(modelInputs.at(-1).guide.faqs.at(-1).archivo, { clave: 2, nombre: attachment.name });
+  assert.ok(!JSON.stringify(modelInputs.at(-1)).includes(attachment.id));
+  assert.equal(preview.reply, `Aquí tienes nuestro menú.\n\n${origin}/api${filePath}`);
+  const { data: otherPreview } = await post(`${path}/preview`, cookieB, { question: menu.question });
+  assert.ok(!otherPreview.reply.includes('/api/faq-files/'));
+
+  await request(path, { cookie: cookieA, method: 'PUT', body: { enabled: true } });
+  await webhook(message(a, menu.question, '12025550156'));
+  await drain();
+  assert.equal(sent.at(-1).payload.text.body, preview.reply);
+
+  delete withMenu.content.faqs.at(-1).attachment;
+  withMenu.content.faqs.at(-1).answer = 'Consulta nuestro menú en sucursal.';
+  await request('/knowledge', { cookie: cookieA, method: 'PUT', body: withMenu });
+  await request(filePath, { status: 404 });
 });

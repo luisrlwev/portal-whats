@@ -12,6 +12,8 @@ import { blankKnowledge, openStore } from './store.ts';
 import { createWhatsApp, HttpError, matchesSecret, validSignature, wantsPerson } from './whatsapp.ts';
 import { createMetaClient, decryptToken, encryptToken, isMetaId } from './meta.ts';
 import { assistantHandoff, createAssistant } from './assistant.ts';
+import { faqAttachmentId, faqAttachmentMaxBytes, faqAttachmentPath } from '../faq-attachment.ts';
+import { faqFileType } from './faq-files.ts';
 
 const cookieName = 'portal_whats_session';
 const maxWebhookBytes = 2 * 1024 * 1024;
@@ -76,7 +78,11 @@ function field(value: unknown, limit: number, required = false) {
 
 function faqInput(value: unknown) {
   const faq = objectFields(value);
-  return { question: field(faq.question, 180, true), answer: field(faq.answer, 500, true) };
+  const input = { question: field(faq.question, 180, true), answer: field(faq.answer, 500, faq.attachment === undefined) };
+  if (faq.attachment === undefined) return input;
+  const { id } = objectFields(faq.attachment);
+  if (typeof id !== 'string' || !faqAttachmentId.test(id)) throw new HttpError(400, 'Selecciona un archivo válido para la pregunta.');
+  return { ...input, attachment: { id, name: '' } };
 }
 
 function previewContext(value: unknown): AssistantMessage[] {
@@ -141,7 +147,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
   if (config.demo) await seedDemo(store);
   const whatsapp = createWhatsApp(store, config, fetcher);
   const connections = new Map(config.businesses.map(business => [business.id, business]));
-  const assistant = config.ai ? createAssistant(config.ai, store.assistantUsage, fetcher) : undefined;
+  const assistant = config.ai ? createAssistant(config.ai, config.origin, store.assistantUsage, fetcher) : undefined;
   const signup = config.meta?.signup;
   const meta = config.meta && signup ? createMetaClient({ ...config.meta, signup }, fetcher) : undefined;
   async function rateLimit(req: IncomingMessage) {
@@ -217,8 +223,20 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
       }
 
       if (!pathname.startsWith('/api/')) throw new HttpError(404, 'Ruta no encontrada.');
+      if (pathname.startsWith(faqAttachmentPath('')) && (method === 'GET' || method === 'HEAD')) {
+        const id = pathname.slice(faqAttachmentPath('').length);
+        const file = faqAttachmentId.test(id) && await store.faqFiles.shared(id, method === 'GET');
+        if (!file) throw new HttpError(404, 'El archivo ya no está disponible.');
+        const filename = encodeURIComponent(file.name).replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16).toUpperCase());
+        const disposition = file.mime === 'application/pdf' ? 'attachment' : 'inline';
+        res.writeHead(200, { 'content-type': file.mime, 'content-disposition': disposition + "; filename*=UTF-8''" + filename,
+          'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'content-security-policy': "default-src 'none'; sandbox" });
+        return res.end(file.data ? Buffer.from(file.data, 'base64') : undefined);
+      }
+      const uploadingFaqFile = method === 'POST' && pathname === '/api/knowledge/faq-files';
+      const expectedContentType = uploadingFaqFile ? /^application\/octet-stream(?:\s*;|$)/i : /^application\/json(?:\s*;|$)/i;
       if ((method === 'POST' || method === 'PUT') && (req.headers.origin !== config.origin ||
-          !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? ''))) {
+          !expectedContentType.test(req.headers['content-type'] ?? ''))) {
         throw new HttpError(403, 'Solicitud no permitida.');
       }
       const token = req.headers.cookie?.match(new RegExp(`(?:^|;\\s*)${cookieName}=([0-9a-f]{64})(?:;|$)`))?.[1] ?? '';
@@ -434,6 +452,14 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         }
         throw new HttpError(405, 'Método no permitido.');
       }
+      if (uploadingFaqFile) {
+        const name = url.searchParams.get('name')?.trim();
+        if (!name || name.length > 160 || /[\\/\p{C}]/u.test(name)) throw new HttpError(400, 'Elige un archivo con un nombre válido.');
+        const file = await rawBody(req, faqAttachmentMaxBytes);
+        const mime = faqFileType(name, file);
+        if (!mime) throw new HttpError(400, 'Elige un archivo PDF, JPG, PNG o WebP válido.');
+        return json(res, await store.faqFiles.stage(business.id, name, mime, file), 201);
+      }
       if (pathname === '/api/knowledge/faqs' && method === 'POST') {
         const input = objectFields(parseJson(await rawBody(req, 6000)));
         const version = knowledgeVersion(input.version);
@@ -442,8 +468,9 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         if (guide.version !== version) throw new HttpError(409, 'La guía cambió en otra sesión. Recarga antes de guardar.');
         if (guide.content.faqs.length >= 20) throw new HttpError(409, 'La guía admite hasta 20 preguntas frecuentes.');
         const content = { ...guide.content, faqs: [...guide.content.faqs, faq] };
-        if (!await store.saveKnowledge(business.id, version, content)) throw new HttpError(409, 'La guía cambió en otra sesión. Recarga antes de guardar.');
-        return json(res, { version: version + 1, content }, 201);
+        const saved = await store.saveKnowledge(business.id, version, content);
+        if (!saved) throw new HttpError(409, 'La guía cambió en otra sesión. Recarga antes de guardar.');
+        return json(res, saved, 201);
       }
       if (pathname === '/api/knowledge') {
         if (method === 'GET') return json(res, await store.readKnowledge(business.id, business.name));
@@ -451,9 +478,9 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
           if (account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede editar la guía completa.');
           const { version, content } = knowledgeInput(parseJson(await rawBody(req, 120_000)));
           const businessName = content.businessName ?? (await store.readKnowledge(business.id, business.name)).content.businessName;
-          const saved = { ...content, businessName };
-          if (!await store.saveKnowledge(business.id, version, saved)) throw new HttpError(409, 'La guía cambió en otra sesión. Recarga antes de guardar.');
-          return json(res, { version: version + 1, content: saved });
+          const saved = await store.saveKnowledge(business.id, version, { ...content, businessName });
+          if (!saved) throw new HttpError(409, 'La guía cambió en otra sesión. Recarga antes de guardar.');
+          return json(res, saved);
         }
       }
       throw new HttpError(404, 'Ruta no encontrada.');

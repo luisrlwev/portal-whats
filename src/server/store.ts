@@ -8,6 +8,7 @@ import type { PortalConfig } from './types.ts';
 import { whatsappConnections, whatsappConnectionSchema } from './whatsapp-connections.ts';
 import { assistantJobs, assistantSchema } from './assistant-jobs.ts';
 import { assistantUsage, assistantUsageSchema } from './assistant-usage.ts';
+import { faqFiles, faqFilesSchema } from './faq-files.ts';
 
 export const blankKnowledge = (): KnowledgeContent => ({ businessName: '', services: '', terms: '', quoting: '', tone: '', humanSupport: '', faqs: [] });
 
@@ -70,6 +71,7 @@ export async function openStore(config: PortalConfig) {
       await exec(whatsappConnectionSchema);
       await exec(assistantSchema);
       await exec(assistantUsageSchema);
+      await exec(faqFilesSchema);
       if (!await get("SELECT id FROM @portal_migrations WHERE id = 'message-author-v1'")) {
         const columns = postgres
           ? await all<{ name: string }>("SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'portal_whats' AND table_name = 'messages'")
@@ -154,6 +156,7 @@ export async function openStore(config: PortalConfig) {
     whatsappConnections: whatsappConnections(db),
     assistantJobs: assistantJobs(db),
     assistantUsage: assistantUsage(db),
+    faqFiles: faqFiles(db),
     business(businessId: string) {
       return get<{ id: string; name: string; displayPhone: string; suspended: boolean | number }>(`
         SELECT b.id, COALESCE(NULLIF(b.name, ''), b.id) AS name, b.display_phone AS "displayPhone", s.business_id IS NOT NULL AS suspended
@@ -197,10 +200,33 @@ export async function openStore(config: PortalConfig) {
       return { version: row.version, content: { ...saved, businessName: saved.businessName || accountName.slice(0, knowledgeBusinessNameLimit) } };
     },
     saveKnowledge(businessId: string, version: number, content: KnowledgeContent) {
-      return transaction(async tx => {
+      return transaction(async (tx): Promise<Knowledge | null> => {
         if (await findBusinessSuspension(tx, businessId)) throw new AccountError(403, businessSuspendedMessage);
-        return tx.run('UPDATE @knowledge SET content = ?, version = version + 1 WHERE business_id = ? AND version = ?',
-          JSON.stringify(content), businessId, version);
+        if (!await tx.get('SELECT 1 FROM @knowledge WHERE business_id = ? AND version = ?', businessId, version)) return null;
+        const files = await tx.all<{ id: string; name: string }>(`SELECT id, name FROM @faq_files
+          WHERE business_id = ? AND (expires_at IS NULL OR expires_at > ?)`, businessId, Date.now());
+        const byId = new Map(files.map(file => [file.id, file]));
+        const selected = new Set<string>();
+        const faqs = content.faqs.map(faq => {
+          if (!faq.attachment) return faq;
+          const attachment = byId.get(faq.attachment.id);
+          if (!attachment || selected.has(attachment.id)) {
+            throw new AccountError(400, 'Hay un adjunto duplicado o que ya no está disponible. Vuelve a seleccionarlo.');
+          }
+          selected.add(attachment.id);
+          return { ...faq, attachment };
+        });
+        const saved = { ...content, faqs };
+        const ids = [...selected];
+        if (ids.length) {
+          await tx.run(`UPDATE @faq_files SET expires_at = NULL WHERE business_id = ? AND expires_at IS NOT NULL
+            AND id IN (${ids.map(() => '?').join(',')})`, businessId, ...ids);
+        }
+        await tx.run(`DELETE FROM @faq_files WHERE business_id = ? AND expires_at IS NULL
+          ${ids.length ? `AND id NOT IN (${ids.map(() => '?').join(',')})` : ''}`, businessId, ...ids);
+        await tx.run('UPDATE @knowledge SET content = ?, version = version + 1 WHERE business_id = ? AND version = ?',
+          JSON.stringify(saved), businessId, version);
+        return { version: version + 1, content: saved };
       });
     },
     seedDemo(businessId: string, content: KnowledgeContent, conversations: DemoThread[]) {
