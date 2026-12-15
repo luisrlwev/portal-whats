@@ -105,11 +105,25 @@ export function accountStore(db: Database, initialKnowledge: string) {
         return true;
       });
     },
-    bootstrapAdmin(email: string) {
+    bootstrapAdmin(email: string, moveBusinessAccountTo?: string) {
       return db.transaction(async tx => {
         const current = await tx.get<Account>("SELECT * FROM @accounts WHERE role = 'superadmin'");
         if (current && (current.email !== email || current.password_hash)) throw new AccountError(409, 'Ya existe un superadministrador.');
         const existing = await findByEmail(tx, email);
+        if (moveBusinessAccountTo) {
+          if (current?.email === email) throw new AccountError(409, 'El superadministrador ya tiene una invitación. Repite el comando sin --move-business-account-to para renovarla.');
+          if (existing?.role !== 'member' || !existing.password_hash) {
+            throw new AccountError(409, 'El correo que se quiere liberar debe pertenecer a una cuenta activa de un negocio.');
+          }
+          if (await findByEmail(tx, moveBusinessAccountTo) || await tx.get('SELECT 1 FROM @users WHERE email = ?', moveBusinessAccountTo)) {
+            throw new AccountError(409, 'El nuevo correo del negocio ya pertenece a una cuenta.');
+          }
+          await tx.run('UPDATE @accounts SET email = ? WHERE id = ?', moveBusinessAccountTo, existing.id);
+          if (existing.id === `legacy:${existing.business_id}`) {
+            await tx.run('UPDATE @users SET email = ? WHERE business_id = ? AND email = ?', moveBusinessAccountTo, existing.business_id, email);
+          }
+          return invitePending(tx, undefined, email, null);
+        }
         canInvite(existing, null);
         return invitePending(tx, existing, email, null);
       });

@@ -33,6 +33,14 @@ Desde `C:\xampp\htdocs\portal-whats`, ejecuta `npm.cmd ci` y luego `npm.cmd run 
 
 Para practicar en la demo local, usa `node --experimental-strip-types scripts/bootstrap-admin.mjs admin@demo.example --demo` con la demo en ejecución.
 
+Si el correo del primer superadministrador ya pertenece a una cuenta activa de un negocio, despliega primero esta revisión en Production. Luego ejecuta el comando con `--move-business-account-to` y un correo libre para el negocio.
+
+```powershell
+node --experimental-strip-types --env-file='C:\portal-private\portal-whats-admin.env' scripts/bootstrap-admin.mjs actual@ejemplo.com --move-business-account-to nuevo-negocio@ejemplo.com
+```
+
+En una sola transacción, el comando cambia el correo de la cuenta del negocio y genera la invitación de superadministrador para el correo anterior. El negocio conserva su contraseña, bandeja y base de conocimiento. Si necesitas renovar la invitación, ejecuta el comando sin `--move-business-account-to`. En PostgreSQL el acceso de una cuenta ya registrada se toma de la base de datos.
+
 Puedes ejecutar la prueba contra PostgreSQL definiendo `PORTAL_TEST_DATABASE_URL` con una base de pruebas vacía y ejecutando `npm.cmd test`. La prueba crea sus dos cuentas de ejemplo, verifica la persistencia después de reiniciar el servidor y escribe datos de prueba en esa base.
 
 ## Conectar WhatsApp Cloud API

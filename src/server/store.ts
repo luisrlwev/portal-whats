@@ -105,9 +105,7 @@ export async function openStore(config: PortalConfig) {
         await run('UPDATE @businesses SET name = ?, display_phone = ? WHERE id = ?', business.name, business.displayPhone, business.id);
         const accountId = `legacy:${business.id}`;
         const user = await get<{ email: string; password_hash: string }>('SELECT email, password_hash FROM @accounts WHERE id = ?', accountId);
-        if (postgres && user && user.email !== business.email) {
-          throw new PortalSetupError(`BUSINESS_${slot}_EMAIL no coincide con la cuenta que ya existe en esta base.`);
-        }
+        // In PostgreSQL, environment credentials seed the account once. The stored login may change later.
         if (!user || (!postgres && (user.email !== business.email || !verifyPassword(business.password, user.password_hash)))) {
           await run(`INSERT INTO @accounts (id,business_id,email,password_hash,role) VALUES (?,?,?,?,'member')
             ON CONFLICT(id) DO UPDATE SET email=excluded.email, password_hash=excluded.password_hash`,

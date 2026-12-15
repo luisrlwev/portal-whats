@@ -48,12 +48,21 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
     });
   } finally { await legacy.close(); }
 
-  const adminEmail = 'admin@example.com';
+  const [unchangedBusiness, movedBusiness] = config.businesses;
+  const adminEmail = movedBusiness.email;
+  const newBusinessEmail = 'nuevo-negocio@example.com';
   const setup = await openStore(config);
   let adminInvite;
-  try { adminInvite = await setup.accounts.bootstrapAdmin(adminEmail); }
+  try {
+    await assert.rejects(setup.accounts.bootstrapAdmin(adminEmail), /Ese correo ya pertenece/);
+    await assert.rejects(setup.accounts.bootstrapAdmin(adminEmail, unchangedBusiness.email), /El nuevo correo del negocio ya pertenece/);
+    assert.equal((await setup.accounts.authenticate(adminEmail, movedBusiness.password)).business_id, 'b');
+    await setup.seedDemo('b', blankKnowledge(), [{ contact: '+12025550100', name: 'Contacto B', texts: ['Mensaje del negocio B'] }]);
+    adminInvite = await setup.accounts.bootstrapAdmin(adminEmail, newBusinessEmail);
+    await assert.rejects(setup.accounts.bootstrapAdmin(adminEmail, newBusinessEmail), /Repite el comando sin/);
+  }
   finally { await setup.close(); }
-  portal = await createPortal({ ...config, businesses: [] });
+  portal = await createPortal({ ...config, businesses: database.kind === 'postgres' ? config.businesses : [] });
   server = createServer(portal.handle);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -71,9 +80,12 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
 
   const legacySession = await request('/session', { cookie: `portal_whats_session=${legacyToken}` });
   assert.equal(legacySession.data.name, config.businesses[0].name);
+  await request('/login', { method: 'POST', body: { email: adminEmail, password: movedBusiness.password }, status: 401 });
   for (const business of config.businesses) {
-    const { cookie } = await request('/login', { method: 'POST', body: { email: business.email, password: business.password } });
+    const email = business === movedBusiness ? newBusinessEmail : business.email;
+    const { cookie } = await request('/login', { method: 'POST', body: { email, password: business.password } });
     assert.equal((await request('/knowledge', { cookie })).data.content.services, `Guía ${business.id}`);
+    assert.equal((await request('/conversations', { cookie })).data.conversations.length, business === movedBusiness ? 1 : 0);
     await request('/admin/businesses', { cookie, status: 403 });
     await request('/admin/businesses', { cookie, method: 'POST', body: { name: 'Negocio ajeno', email: 'ajeno@example.com' }, status: 403 });
   }
