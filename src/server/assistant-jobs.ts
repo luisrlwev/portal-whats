@@ -21,13 +21,8 @@ const leaseDuration = 45_000;
 const jobLifetime = 15 * 60_000;
 export interface AssistantJob { businessId: string; conversationId: string; messageId: string; inboundAt: number; lease: string }
 
-export function assistantJobs(db: Database) {
-  async function enabled(query: Queries, businessId: string) {
-    return Boolean(await query.get('SELECT 1 FROM @assistant_settings WHERE business_id = ? AND enabled = 1', businessId));
-  }
-
-  async function current(query: Queries, job: AssistantJob) {
-    return Boolean(await query.get(`SELECT 1 FROM @assistant_jobs j
+export async function isAssistantJobCurrent(query: Queries, job: AssistantJob) {
+  return Boolean(await query.get(`SELECT 1 FROM @assistant_jobs j
       JOIN @assistant_settings a ON a.business_id = j.business_id AND a.enabled = 1
       JOIN @conversations c ON c.business_id = j.business_id AND c.id = j.conversation_id
       WHERE j.business_id = ? AND j.conversation_id = ? AND j.message_id = ? AND j.lease = ? AND j.lease_until > ?
@@ -35,7 +30,12 @@ export function assistantJobs(db: Database) {
         AND NOT EXISTS (SELECT 1 FROM @suspended_businesses s WHERE s.business_id = j.business_id)
         AND NOT EXISTS (SELECT 1 FROM @messages m WHERE m.business_id = j.business_id AND m.conversation_id = j.conversation_id
           AND m.direction = 'out' AND m.author = 'human' AND m.status <> 'failed' AND m.occurred_at >= j.inbound_at)`,
-    job.businessId, job.conversationId, job.messageId, job.lease, Date.now()));
+  job.businessId, job.conversationId, job.messageId, job.lease, Date.now()));
+}
+
+export function assistantJobs(db: Database) {
+  async function enabled(query: Queries, businessId: string) {
+    return Boolean(await query.get('SELECT 1 FROM @assistant_settings WHERE business_id = ? AND enabled = 1', businessId));
   }
 
   function finish(query: Queries, job: AssistantJob) {
@@ -75,11 +75,11 @@ export function assistantJobs(db: Database) {
           RETURNING business_id AS "businessId", conversation_id AS "conversationId", message_id AS "messageId", inbound_at AS "inboundAt", lease`,
         lease, now + leaseDuration, businessId, conversationId, now - jobLifetime, now);
         if (!job) return;
-        if (await current(tx, job)) return job;
+        if (await isAssistantJobCurrent(tx, job)) return job;
         await finish(tx, job);
       });
     },
-    current,
+    current: isAssistantJobCurrent,
     async input(job: AssistantJob) {
       const message = await db.get<{ body: string | null }>(`SELECT body FROM @messages WHERE business_id = ? AND conversation_id = ? AND id = ?`,
         job.businessId, job.conversationId, job.messageId);
@@ -92,7 +92,7 @@ export function assistantJobs(db: Database) {
     },
     handoff(job: AssistantJob) {
       return db.transaction(async tx => {
-        if (await findBusinessSuspension(tx, job.businessId) || !await current(tx, job)) return;
+        if (await findBusinessSuspension(tx, job.businessId) || !await isAssistantJobCurrent(tx, job)) return;
         await tx.run(`UPDATE @conversations SET human_requested_at = COALESCE(human_requested_at, ?) WHERE business_id = ? AND id = ?`,
           Date.now(), job.businessId, job.conversationId);
       });

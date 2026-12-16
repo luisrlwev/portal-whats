@@ -39,7 +39,7 @@ export function Administration({ session, onEnd, onSupport }: Props) {
     <main className="workspace">
       <header className="workspace-header"><h1>{page === 'usage' ? 'Uso de IA' : 'Negocios y usuarios'}</h1></header>
       {error && <p className="error notice" role="alert">{error}</p>}
-      {page === 'usage' ? <AssistantUsage agency report={report} clearError={clearError} /> : <TeamManagement onExpired={onEnd} onSupport={onSupport} />}
+      {page === 'usage' ? <AssistantUsage report={report} clearError={clearError} /> : <TeamManagement onExpired={onEnd} onSupport={onSupport} />}
     </main>
   </div>;
 }

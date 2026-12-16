@@ -4,7 +4,8 @@ import { errorMessage } from '../client/api.ts';
 import { inboxApi } from '../client/inbox.ts';
 import type { InboxSource } from '../client/inbox.ts';
 import { LinkedText } from './LinkedText.tsx';
-import type { Contact, InboxPage, Message, ReplyInput, ThreadPage } from '../types.ts';
+import { conversationStatuses, conversationStatusLabels, inboxSearchLimit } from '../types.ts';
+import type { Contact, ConversationStatus, ConversationWork, ConversationWorkInput, InboxFilters, InboxPage, InboxTeam, Message, ReplyInput, ThreadPage } from '../types.ts';
 
 const clock = new Intl.DateTimeFormat('es-MX', { hour: 'numeric', minute: '2-digit' });
 const day = new Intl.DateTimeFormat('es-MX', { day: 'numeric', month: 'short' });
@@ -38,7 +39,9 @@ type LoadedThread = ThreadPage & { expanded?: boolean };
 export function Inbox({ visible, demo, scope, report, clearError, source }: SharedProps & { source?: InboxSource }) {
   const data = useMemo(() => source ?? inboxApi(scope), [scope, source]);
   const poll = !source;
-  const [pending, setPending] = useState(false);
+  const [filters, setFilters] = useState<InboxFilters>({ pending: false, search: '', status: '', assignment: '' });
+  const [searchDraft, setSearchDraft] = useState('');
+  const [team, setTeam] = useState<InboxTeam | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const [list, setList] = useState<InboxPage | null>(null);
   const [paging, setPaging] = useState(false);
@@ -46,11 +49,40 @@ export function Inbox({ visible, demo, scope, report, clearError, source }: Shar
   const listDepth = useRef(1);
   const pagingList = useRef(false);
   const allFilter = useRef<HTMLButtonElement>(null);
+  const { pending, search, status, assignment } = filters;
+
+  const updateFilters = useCallback((changes: Partial<InboxFilters>) => {
+    listSequence.current++;
+    listDepth.current = 1;
+    clearError();
+    setList(null);
+    setFilters(current => ({ ...current, ...changes }));
+  }, [clearError]);
+
+  useEffect(() => {
+    const next = searchDraft.trim();
+    if (next === search) return;
+    const timer = window.setTimeout(() => updateFilters({ search: next }), next ? 260 : 0);
+    return () => window.clearTimeout(timer);
+  }, [search, searchDraft, updateFilters]);
+
+  useEffect(() => {
+    if (!visible || !data.team) return;
+    const controller = new AbortController();
+    const load = () => data.team?.(controller.signal).then(setTeam).catch(error => {
+      if (!controller.signal.aborted) report(error);
+    });
+    void load();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void load();
+    }, 30_000);
+    return () => { window.clearInterval(timer); controller.abort(); };
+  }, [data, report, visible]);
 
   const refresh = useCallback(async (before: string | null = null, signal?: AbortSignal) => {
     if (pagingList.current && !before) return;
     const sequence = ++listSequence.current;
-    const page = (cursor: string | null) => data.page(pending, cursor, signal);
+    const page = (cursor: string | null) => data.page(filters, cursor, signal);
     try {
       const fresh = await page(before);
       if (sequence !== listSequence.current || signal?.aborted) return;
@@ -66,13 +98,13 @@ export function Inbox({ visible, demo, scope, report, clearError, source }: Shar
         }
         setList(fresh);
       }
-      if (!pending && fresh.conversations.length && !matchMedia('(max-width: 580px)').matches) {
+      if (!filters.pending && fresh.conversations.length && !matchMedia('(max-width: 580px)').matches) {
         setActive(current => current ?? fresh.conversations[0].id);
       }
     } catch (failure) {
       if (sequence === listSequence.current && !signal?.aborted) report(failure);
     }
-  }, [data, pending, report]);
+  }, [data, filters, report]);
 
   useEffect(() => {
     if (!visible) return;
@@ -83,15 +115,6 @@ export function Inbox({ visible, demo, scope, report, clearError, source }: Shar
     }, 7000) : undefined;
     return () => { if (interval !== undefined) window.clearInterval(interval); controller.abort(); };
   }, [poll, refresh, visible]);
-
-  function changeFilter(value: boolean) {
-    if (pending === value) return;
-    listSequence.current++;
-    listDepth.current = 1;
-    clearError();
-    setList(null);
-    setPending(value);
-  }
 
   async function more() {
     if (!list?.next || pagingList.current) return;
@@ -105,9 +128,31 @@ export function Inbox({ visible, demo, scope, report, clearError, source }: Shar
   const count = list?.humanPending ?? 0;
   return <section className={`inbox${active ? ' chat-open' : ''}`} aria-label="Bandeja" hidden={!visible}>
     <div className="inbox-list">
+      <div className="inbox-search">
+        <label>
+          <span className="sr-only">Buscar conversaciones</span>
+          <input type="search" placeholder="Nombre, número o mensaje" value={searchDraft} maxLength={inboxSearchLimit} disabled={paging}
+            onChange={event => setSearchDraft(event.target.value)} />
+        </label>
+        {!source && <div className="inbox-selects">
+          <label><span className="sr-only">Filtrar por estado</span>
+            <select value={status} disabled={paging} onChange={event => updateFilters({ status: event.target.value as InboxFilters['status'] })}>
+              <option value="">Todos los estados</option>
+              {conversationStatuses.map(value => <option key={value} value={value}>{conversationStatusLabels[value]}</option>)}
+            </select>
+          </label>
+          <label><span className="sr-only">Filtrar por asignación</span>
+            <select value={assignment} disabled={paging} onChange={event => updateFilters({ assignment: event.target.value as InboxFilters['assignment'] })}>
+              <option value="">Todas las asignaciones</option>
+              {data.team && <option value="mine">Asignadas a mí</option>}
+              <option value="unassigned">Sin asignar</option>
+            </select>
+          </label>
+        </div>}
+      </div>
       <div className="filters" aria-label="Filtrar conversaciones">
-        <button ref={allFilter} type="button" aria-pressed={!pending} disabled={paging} onClick={() => changeFilter(false)}>Todas</button>
-        <button type="button" aria-pressed={pending} disabled={paging} onClick={() => changeFilter(true)}>Piden atención <span id="pending-count">{count}</span></button>
+        <button ref={allFilter} type="button" aria-pressed={!pending} disabled={paging} onClick={() => { if (pending) updateFilters({ pending: false }); }}>Todas</button>
+        <button type="button" aria-pressed={pending} disabled={paging} onClick={() => { if (!pending) updateFilters({ pending: true }); }}>Piden atención <span id="pending-count">{count}</span></button>
       </div>
       <div className="conversation-list">
         {list ? list.conversations.map(row => {
@@ -117,24 +162,33 @@ export function Inbox({ visible, demo, scope, report, clearError, source }: Shar
             <span className="avatar" aria-hidden="true">{initials(name)}</span>
             <span className="summary"><span className="summary-head"><strong>{name}</strong><time>{dateLabel(row.last_message_at)}</time></span>
               <span className="preview">{row.preview || 'Conversación de WhatsApp'}</span>
+              {!source && <span className="inbox-work-summary">
+                <span className={`work-status work-${row.work.status}`}>{conversationStatusLabels[row.work.status]}</span>
+                <span title={row.work.assignee?.email}>{row.work.assignee?.id === team?.viewerId && row.work.assignee ? 'Asignada a ti' : row.work.assignee?.email ?? 'Sin asignar'}</span>
+              </span>}
               {row.human_requested_at !== null && <span className="priority">Requiere atención humana</span>}</span>
           </button>;
         }) : <p className="inbox-empty" role="status">Cargando conversaciones…</p>}
-        {list && !list.conversations.length && <p className="inbox-empty">{pending ? 'No hay solicitudes de atención pendientes.' : 'Los mensajes de tu número de WhatsApp aparecerán aquí.'}</p>}
+        {list && !list.conversations.length && <p className="inbox-empty">
+          {search || status || assignment ? 'No hay conversaciones que coincidan.' : pending ? 'No hay solicitudes de atención pendientes.' : 'Los mensajes de tu número de WhatsApp aparecerán aquí.'}
+        </p>}
       </div>
-      {list?.next && <button type="button" className="secondary more" disabled={paging} onClick={() => void more()}>Cargar más</button>}
+      {list?.next && <button type="button" className="secondary more" disabled={paging || searchDraft.trim() !== search} onClick={() => void more()}>Cargar más</button>}
     </div>
     <div className="chat">
       {active ? <Chat key={active} id={active} visible={visible} demo={demo} scope={scope} report={report} clearError={clearError} refreshInbox={refresh} data={data} poll={poll}
+        team={team} showTracking={!source}
         onBack={() => { setActive(null); window.requestAnimationFrame(() => allFilter.current?.focus()); }} /> :
         <div className="empty-chat">Selecciona una conversación.</div>}
     </div>
   </section>;
 }
 
-interface ChatProps extends SharedProps { id: string; onBack: () => void; refreshInbox: () => Promise<void>; data: InboxSource; poll: boolean }
+interface ChatProps extends SharedProps {
+  id: string; onBack: () => void; refreshInbox: () => Promise<void>; data: InboxSource; poll: boolean; team: InboxTeam | null; showTracking: boolean;
+}
 
-function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInbox, data, poll }: ChatProps) {
+function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInbox, data, poll, team, showTracking }: ChatProps) {
   const [thread, setThread] = useState<LoadedThread | null>(null);
   const [reply, setReply] = useState('');
   const [replyStatus, setReplyStatus] = useState('');
@@ -142,6 +196,8 @@ function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInb
   const [paging, setPaging] = useState(false);
   const [demoError, setDemoError] = useState('');
   const [simulating, setSimulating] = useState(false);
+  const [tracking, setTracking] = useState(false);
+  const [trackingNotice, setTrackingNotice] = useState('');
   const lastDraft = useRef<ReplyInput | null>(null);
   const readSequence = useRef(0);
   const paused = useRef(false);
@@ -233,6 +289,24 @@ function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInb
     finally { paused.current = false; setPaging(false); }
   }
 
+  async function saveWork(changes: Partial<Pick<ConversationWorkInput, 'status' | 'assigneeId'>>) {
+    if (!data.updateWork || !thread || tracking) return;
+    const { work } = thread.conversation;
+    setTracking(true);
+    setTrackingNotice('');
+    clearError();
+    try {
+      const saved = await data.updateWork(id, { status: work.status, assigneeId: work.assignee?.id ?? null, version: work.version, ...changes });
+      setThread(current => current && current.conversation.work.version <= saved.version
+        ? { ...current, conversation: { ...current.conversation, work: saved } } : current);
+      await Promise.all([refresh(), refreshInbox()]);
+      setTrackingNotice('Seguimiento actualizado.');
+    } catch (failure) {
+      report(failure);
+      await refresh();
+    } finally { setTracking(false); }
+  }
+
   if (!thread) return <div className="empty-chat"><button type="button" className="back secondary" onClick={onBack}>Volver</button><p role="status">Cargando conversación…</p></div>;
   const { conversation, messages, canReply, next } = thread;
   const name = conversation.contact_name || contactLabel(conversation);
@@ -245,6 +319,7 @@ function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInb
       <div className="chat-person"><h2>{name}</h2><span>{contactLabel(conversation)}</span></div>
       {demo && <button className="secondary" type="button" onClick={() => { setDemoError(''); dialog.current?.showModal(); }}>Simular mensaje</button>}
     </header>
+    {showTracking && <ConversationTracking work={conversation.work} team={team} busy={tracking} notice={trackingNotice} onChange={saveWork} />}
     {conversation.human_requested_at !== null && <p className="handoff">Esta conversación requiere atención del equipo.</p>}
     <div className="messages" role="log" aria-label="Historial de la conversación" tabIndex={0} ref={pane}>
       {next && <button type="button" className="secondary more" disabled={paging || sending} onClick={() => void more()}>Ver anteriores</button>}
@@ -269,6 +344,37 @@ function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInb
       </form>
     </dialog>}
   </div>;
+}
+
+function ConversationTracking({ work, team, busy, notice, onChange }: {
+  work: ConversationWork; team: InboxTeam | null; busy: boolean; notice: string;
+  onChange: (input: Partial<Pick<ConversationWorkInput, 'status' | 'assigneeId'>>) => Promise<void>;
+}) {
+  const assigneeId = work.assignee?.id ?? '';
+  const canEdit = team && (team.owner || !assigneeId || team.viewerId === assigneeId);
+
+  return <section className="conversation-tracking" aria-label="Seguimiento de conversación">
+    {canEdit ? <>
+      <label>Estado
+        <select value={work.status} disabled={busy} onChange={event => void onChange({ status: event.target.value as ConversationStatus })}>
+          {conversationStatuses.map(value => <option key={value} value={value}>{conversationStatusLabels[value]}</option>)}
+        </select>
+      </label>
+      <label>Responsable
+        <select value={assigneeId} disabled={busy} onChange={event => void onChange({ assigneeId: event.target.value || null })}>
+          <option value="">Sin asignar</option>
+          {team.members.map(member => <option key={member.id} value={member.id}>{member.id === team.viewerId ? `Yo · ${member.email}` : member.email}</option>)}
+          {work.assignee && !team.members.some(member => member.id === assigneeId) &&
+            <option value={assigneeId} disabled>{work.assignee.email}</option>}
+        </select>
+      </label>
+    </> : <>
+      <span className={`work-status work-${work.status}`}>{conversationStatusLabels[work.status]}</span>
+      <span className="tracking-assignee">{work.assignee?.email ?? 'Sin asignar'}</span>
+    </>}
+    {work.statusChangedAt !== null && <small>Estado actualizado el <time dateTime={new Date(work.statusChangedAt).toISOString()}>{fullDate.format(work.statusChangedAt)}</time></small>}
+    <span className="sr-only" role="status">{busy ? 'Guardando seguimiento…' : notice}</span>
+  </section>;
 }
 
 function ChatMessage({ message }: { message: Message }) {

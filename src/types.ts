@@ -18,6 +18,7 @@ export interface WhatsAppStatus {
 export interface Session {
   name: string; email: string; displayPhone: string; demo: boolean; connected: boolean; businessRole: BusinessRole;
   assistantEnabled?: boolean;
+  assistantQuota?: AssistantQuotaStatus;
   whatsappStatus?: WhatsAppStatus['status'];
 }
 export interface AdminSession { role: 'superadmin'; email: string }
@@ -44,6 +45,15 @@ export interface AssistantUsageRow {
   estimatedNanoUsd: number;
   unpricedRequests: number;
 }
+export type AssistantQuotaStatus = 'available' | 'near' | 'reached' | 'paused';
+export interface AssistantQuotaRow {
+  businessId: string;
+  name: string;
+  limit: number;
+  used: number;
+  status: AssistantQuotaStatus;
+}
+export interface AssistantQuotaReport { month: string; businesses: AssistantQuotaRow[] }
 
 export interface Contact {
   id: string;
@@ -55,7 +65,24 @@ export interface Contact {
   human_requested_at: number | null;
 }
 
-export interface ConversationSummary extends Contact { preview: string | null }
+export const conversationStatuses = ['open', 'in_progress', 'resolved'] as const;
+export type ConversationStatus = typeof conversationStatuses[number];
+export const conversationStatusLabels: Record<ConversationStatus, string> = {
+  open: 'Abierta', in_progress: 'En seguimiento', resolved: 'Resuelta',
+};
+export const inboxSearchLimit = 100;
+export type InboxAssignmentFilter = 'mine' | 'unassigned';
+export interface InboxFilters {
+  pending: boolean; search: string; status: ConversationStatus | ''; assignment: InboxAssignmentFilter | '';
+}
+export interface InboxMember { id: string; email: string }
+export interface InboxTeam { viewerId: string; owner: boolean; members: InboxMember[] }
+export interface ConversationWork {
+  status: ConversationStatus; assignee: InboxMember | null; statusChangedAt: number | null; version: number;
+}
+export interface ConversationWorkInput { status: ConversationStatus; assigneeId: string | null; version: number }
+export interface TrackedContact extends Contact { work: ConversationWork }
+export interface ConversationSummary extends TrackedContact { preview: string | null }
 export interface InboxPage { conversations: ConversationSummary[]; next: string | null; humanPending: number }
 
 export type SendStatus = 'sending' | 'unknown' | 'accepted' | 'sent' | 'delivered' | 'read' | 'failed';
@@ -68,6 +95,6 @@ export interface Message {
   status: SendStatus | 'received';
   occurred_at: number;
 }
-export interface ThreadPage { conversation: Contact; canReply: boolean; messages: Message[]; next: string | null }
+export interface ThreadPage { conversation: TrackedContact; canReply: boolean; messages: Message[]; next: string | null }
 export interface ReplyInput { body: string; requestId: string }
 export interface ReplyResult { id: string; status: SendStatus }

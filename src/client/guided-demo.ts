@@ -1,6 +1,7 @@
 import type { DemoScenario } from '../demo-scenarios.ts';
 import type { AssistantMessage, AssistantReply, ConversationSummary, Message } from '../types.ts';
 import { wantsPerson } from '../whatsapp-handoff.ts';
+import { foldInboxSearch, phoneSearchTerm } from '../inbox-search.ts';
 import type { InboxSource } from './inbox.ts';
 
 interface DemoConversation {
@@ -19,6 +20,7 @@ export function createDemoInbox(scenario: DemoScenario): InboxSource {
       conversation: {
         id, contact: fixture.contact, contact_name: fixture.name, contact_phone: fixture.contact, contact_username: null,
         last_message_at: lastMessage, human_requested_at: fixture.pending ? lastMessage : null, preview: fixture.texts.at(-1) ?? null,
+        work: { status: 'open', assignee: null, statusChangedAt: null, version: 0 },
       },
       messages: fixture.texts.map((body, index) => ({
         id: [id, 'fixture', index].join('-'), body, kind: 'text', author: 'human',
@@ -44,10 +46,18 @@ export function createDemoInbox(scenario: DemoScenario): InboxSource {
   }
 
   return {
-    async page(pending) {
+    async page({ pending, search }) {
+      const term = foldInboxSearch(search);
+      const phone = phoneSearchTerm(search);
+      const matches = (thread: DemoConversation) => {
+        const { conversation, messages } = thread;
+        return !term || foldInboxSearch(conversation.contact_name).includes(term) ||
+          (phone && conversation.contact_phone?.includes(phone)) ||
+          messages.some(message => foldInboxSearch(message.body ?? '').includes(term));
+      };
       const all = [...threads.values()].map(({ conversation }) => ({ ...conversation }));
       const needsAttention = all.filter(row => row.human_requested_at !== null);
-      const conversations = (pending ? needsAttention : all).sort((a, b) => b.last_message_at - a.last_message_at);
+      const conversations = (pending ? needsAttention : all).filter(row => matches(find(row.id))).sort((a, b) => b.last_message_at - a.last_message_at);
       return { conversations, humanPending: needsAttention.length, next: null };
     },
     async thread(id) {

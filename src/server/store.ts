@@ -8,6 +8,7 @@ import type { PortalConfig } from './types.ts';
 import { whatsappConnections, whatsappConnectionSchema } from './whatsapp-connections.ts';
 import { assistantJobs, assistantSchema } from './assistant-jobs.ts';
 import { assistantUsage, assistantUsageSchema } from './assistant-usage.ts';
+import { assistantQuota, assistantQuotaMonth, assistantQuotaSchema } from './assistant-quota.ts';
 import { faqFiles, faqFilesSchema } from './faq-files.ts';
 
 export const blankKnowledge = (): KnowledgeContent => ({ businessName: '', services: '', terms: '', quoting: '', tone: '', humanSupport: '', faqs: [] });
@@ -68,6 +69,16 @@ export async function openStore(config: PortalConfig) {
       if (postgres) await exec('CREATE SCHEMA IF NOT EXISTS portal_whats;');
       await exec(schema);
       await exec(accountSchema);
+      if (!await get("SELECT id FROM @portal_migrations WHERE id = 'team-inbox-v1'")) {
+        await exec(`
+          ALTER TABLE @conversations ADD COLUMN work_status TEXT NOT NULL DEFAULT 'open' CHECK (work_status IN ('open','in_progress','resolved'));
+          ALTER TABLE @conversations ADD COLUMN assigned_account_id TEXT REFERENCES @accounts(id) ON DELETE SET NULL;
+          ALTER TABLE @conversations ADD COLUMN work_status_at BIGINT;
+          ALTER TABLE @conversations ADD COLUMN work_version INTEGER NOT NULL DEFAULT 0;
+          CREATE INDEX IF NOT EXISTS inbox_assignee ON @conversations(business_id, assigned_account_id, last_message_at, id);
+        `);
+        await run("INSERT INTO @portal_migrations VALUES ('team-inbox-v1')");
+      }
       await exec(whatsappConnectionSchema);
       if (!await get("SELECT id FROM @portal_migrations WHERE id = 'whatsapp-authorization-v1'")) {
         await exec(`
@@ -82,6 +93,7 @@ export async function openStore(config: PortalConfig) {
       }
       await exec(assistantSchema);
       await exec(assistantUsageSchema);
+      await exec(assistantQuotaSchema);
       await exec(faqFilesSchema);
       if (!await get("SELECT id FROM @portal_migrations WHERE id = 'message-author-v1'")) {
         const columns = postgres
@@ -89,6 +101,16 @@ export async function openStore(config: PortalConfig) {
           : await all<{ name: string }>('PRAGMA table_info(messages)');
         if (!columns.some(column => column.name === 'author')) await exec("ALTER TABLE @messages ADD COLUMN author TEXT NOT NULL DEFAULT 'human';");
         await run("INSERT INTO @portal_migrations VALUES ('message-author-v1')");
+      }
+      if (!await get("SELECT id FROM @portal_migrations WHERE id = 'assistant-conversation-quota-v1'")) {
+        const month = assistantQuotaMonth();
+        const start = Date.parse(`${month}-01T00:00:00.000Z`);
+        const end = new Date(start);
+        end.setUTCMonth(end.getUTCMonth() + 1);
+        await run(`INSERT INTO @assistant_conversations (business_id, usage_month, conversation_id)
+          SELECT DISTINCT business_id, ?, conversation_id FROM @messages WHERE author = 'ai' AND occurred_at >= ? AND occurred_at < ?
+          ON CONFLICT (business_id, usage_month, conversation_id) DO NOTHING`, month, start, end.valueOf());
+        await run("INSERT INTO @portal_migrations VALUES ('assistant-conversation-quota-v1')");
       }
       const businessColumns = postgres
         ? await all<{ name: string }>("SELECT column_name AS name FROM information_schema.columns WHERE table_schema='portal_whats' AND table_name='businesses'")
@@ -167,6 +189,7 @@ export async function openStore(config: PortalConfig) {
     whatsappConnections: whatsappConnections(db),
     assistantJobs: assistantJobs(db),
     assistantUsage: assistantUsage(db),
+    assistantQuota: assistantQuota(db),
     faqFiles: faqFiles(db),
     business(businessId: string) {
       return get<{ id: string; name: string; displayPhone: string; suspended: boolean | number }>(`

@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { AssistantUsageRow } from '../types.ts';
-import type { Database } from './database.ts';
+import { AccountError } from './accounts.ts';
+import { admitAssistantConversation } from './assistant-quota.ts';
+import { isAssistantJobCurrent } from './assistant-jobs.ts';
+import type { AssistantJob } from './assistant-jobs.ts';
+import type { Database, Queries } from './database.ts';
 import { objectFields } from './types.ts';
 
 export const assistantUsageSchema = `
@@ -13,7 +17,7 @@ export const assistantUsageSchema = `
   CREATE INDEX IF NOT EXISTS assistant_usage_period ON @assistant_usage(requested_at, business_id);
 `;
 
-export type AssistantUsageScope = { businessId: string; source: 'preview' | 'automatic' };
+export type AssistantUsageScope = { source: 'preview'; businessId: string } | { source: 'automatic'; job: AssistantJob };
 
 function tokens(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
@@ -47,8 +51,21 @@ export function assistantUsage(db: Database) {
   return {
     async start(scope: AssistantUsageScope, model: string) {
       const id = randomUUID();
-      await db.run(`INSERT INTO @assistant_usage (id, business_id, requested_at, source, model) VALUES (?, ?, ?, ?, ?)`,
-        id, scope.businessId, Date.now(), scope.source, model);
+      const record = (query: Queries, businessId: string, requestedAt: number) =>
+        query.run(`INSERT INTO @assistant_usage (id, business_id, requested_at, source, model) VALUES (?, ?, ?, ?, ?)`,
+          id, businessId, requestedAt, scope.source, model);
+      if (scope.source === 'preview') await record(db, scope.businessId, Date.now());
+      else {
+        const { job } = scope;
+        await db.transaction(async tx => {
+          if (!await isAssistantJobCurrent(tx, job)) throw new AccountError(409, 'La conversación ya está siendo atendida.');
+          const requestedAt = Date.now();
+          if (!await admitAssistantConversation(tx, job.businessId, job.conversationId, requestedAt)) {
+            throw new AccountError(429, 'El negocio alcanzó su cupo de conversaciones con IA.');
+          }
+          await record(tx, job.businessId, requestedAt);
+        });
+      }
       return id;
     },
     record(id: string, result: Record<string, unknown>, requestedModel: string) {
@@ -56,7 +73,7 @@ export function assistantUsage(db: Database) {
       return db.run(`UPDATE @assistant_usage SET model = ?, input_tokens = ?, cached_tokens = ?, cache_write_tokens = ?,
         output_tokens = ?, estimated_nano_usd = ? WHERE id = ?`, usage.model, usage.input, usage.cached, usage.written, usage.output, usage.estimate, id);
     },
-    monthly(month: string, businessId?: string) {
+    monthly(month: string) {
       const from = Date.parse(`${month}-01T00:00:00.000Z`);
       const end = new Date(from);
       end.setUTCMonth(end.getUTCMonth() + 1);
@@ -70,8 +87,7 @@ export function assistantUsage(db: Database) {
           CAST(COALESCE(SUM(u.estimated_nano_usd), 0) AS BIGINT) AS "estimatedNanoUsd",
           CAST(SUM(CASE WHEN u.id IS NOT NULL AND u.estimated_nano_usd IS NULL THEN 1 ELSE 0 END) AS BIGINT) AS "unpricedRequests"
         FROM @businesses b LEFT JOIN @assistant_usage u ON u.business_id = b.id AND u.requested_at >= ? AND u.requested_at < ?
-        ${businessId ? 'WHERE b.id = ?' : ''}
-        GROUP BY b.id, b.name ORDER BY b.name, b.id`, from, end.valueOf(), ...(businessId ? [businessId] : []));
+        GROUP BY b.id, b.name ORDER BY b.name, b.id`, from, end.valueOf());
     },
   };
 }

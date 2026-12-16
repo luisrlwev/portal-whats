@@ -1,5 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import type { ConversationSummary, InboxPage, Message, ReplyResult, SendStatus, ThreadPage } from '../types.ts';
+import type { Contact, InboxFilters, InboxPage, Message, ReplyResult, SendStatus, ThreadPage } from '../types.ts';
 import { wantsPerson } from '../whatsapp-handoff.ts';
 import type { openStore } from './store.ts';
 import type { Queries } from './database.ts';
@@ -8,6 +8,8 @@ import type { Business, ConversationRow, MessageRow, PortalConfig } from './type
 import { businessSuspendedMessage, findBusinessSuspension } from './accounts.ts';
 import { decryptToken, isMetaId } from './meta.ts';
 import type { AssistantJob } from './assistant-jobs.ts';
+import { inboxSearch, inboxWorkColumns, inboxWorkJoin, withConversationWork } from './inbox-work.ts';
+import type { InboxWorkRow } from './inbox-work.ts';
 
 const replyWindow = 24 * 60 * 60 * 1000;
 const confirmed = ['accepted', 'sent', 'delivered', 'read'];
@@ -113,7 +115,10 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
     const conversation = byUser ?? (conflictingUser ? undefined : byPhone);
     const confirmedPhone = !byPhone || conversation?.id === byPhone.id ? phone : null;
     const id = conversation?.id ?? randomUUID();
-    const handoff = inbound && Boolean(body && wantsPerson(body));
+    const reopens = inbound && conversation?.work_status === 'resolved' && at >= conversation.last_inbound_at &&
+      at + 999 >= (conversation.work_status_at ?? 0);
+    const canActOnInbound = conversation?.work_status !== 'resolved' || reopens;
+    const handoff = inbound && canActOnInbound && Boolean(body && wantsPerson(body));
     const answered = handoff ? await query.get(`SELECT 1 FROM @messages WHERE business_id = ? AND conversation_id = ?
       AND direction = 'out' AND occurred_at >= ? AND status IN ('accepted','sent','delivered','read') LIMIT 1`, businessId, id, at + 1000) : null;
     const pendingAt = handoff && !answered ? now : null;
@@ -126,6 +131,10 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
         human_requested_at = COALESCE(?, human_requested_at) WHERE business_id = ? AND id = ?`,
       name, at, name, username, userId, confirmedPhone, Math.max(inboundAt, conversation.last_inbound_at),
       Math.max(at, conversation.last_message_at), pendingAt, businessId, id);
+      if (reopens) {
+        await query.run(`UPDATE @conversations SET work_status = 'open', work_status_at = ?, work_version = work_version + 1
+          WHERE business_id = ? AND id = ?`, now, businessId, id);
+      }
     } else {
       await query.run(`INSERT INTO @conversations (business_id,id,contact,contact_name,last_inbound_at,last_message_at,human_requested_at,
         contact_phone,contact_user_id,contact_username) VALUES (?,?,?,?,?,?,?,?,?,?)`,
@@ -134,7 +143,7 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
     const messageId = randomUUID();
     await query.run(`INSERT INTO @messages (business_id,id,conversation_id,provider_id,direction,kind,body,status,occurred_at)
       VALUES (?,?,?,?,?,?,?,?,?)`, businessId, messageId, id, providerId, direction, kind, body, inbound ? 'received' : 'sent', at);
-    if (config.ai && inbound && body && !handoff && at >= (conversation?.last_inbound_at ?? 0)) {
+    if (config.ai && inbound && canActOnInbound && body && !handoff && at >= (conversation?.last_inbound_at ?? 0)) {
       await store.assistantJobs.enqueue(query, businessId, id, messageId, at);
     }
     if (!inbound) await query.run(`UPDATE @conversations SET human_requested_at = NULL
@@ -182,28 +191,39 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
   }
 
   async function thread(businessId: string, id: string, before: string | null): Promise<ThreadPage> {
-    const conversation = await findConversation(store, businessId, id);
+    const conversation = await get<ConversationRow & InboxWorkRow>(`SELECT c.*, assignee.email AS assigned_email FROM @conversations c
+      ${inboxWorkJoin} WHERE c.business_id = ? AND c.id = ?`, businessId, id);
     if (!conversation) throw new HttpError(404, 'Conversación no encontrada.');
     const cursor = before ? await findMessage(store, businessId, before) : undefined;
     if (before && cursor?.conversation_id !== id) throw new HttpError(404, 'Página no encontrada.');
     const messages = await all<Message>(`SELECT id,direction,author,kind,body,status,occurred_at FROM @messages
       WHERE business_id = ? AND conversation_id = ? ${cursor ? 'AND (occurred_at,id) < (?,?)' : ''}
       ORDER BY occurred_at DESC, id DESC LIMIT 51`, businessId, id, ...(cursor ? [cursor.occurred_at, cursor.id] : []));
-    return { conversation, canReply: Date.now() - conversation.last_inbound_at < replyWindow,
+    return { conversation: withConversationWork(conversation), canReply: Date.now() - conversation.last_inbound_at < replyWindow,
       messages: messages.slice(0, 50).reverse().map(message => ({ ...message, status: visibleStatus(message) })), next: messages.length > 50 ? messages[49].id : null };
   }
 
-  async function inbox(businessId: string, before: string | null, pending: boolean): Promise<InboxPage> {
+  async function inbox(businessId: string, before: string | null, pending: boolean,
+    filters?: Omit<InboxFilters, 'pending'> & { viewerId: string | null }): Promise<InboxPage> {
     const cursor = before ? await findConversation(store, businessId, before) : undefined;
     if (before && !cursor) throw new HttpError(404, 'Página no encontrada.');
-    const conversations = await all<ConversationSummary>(`SELECT c.id,c.contact,c.contact_name,c.contact_phone,c.contact_username,c.last_message_at,c.human_requested_at,
+    const search = filters?.search ? inboxSearch(filters.search) : null;
+    const status = filters?.status;
+    const assignment = filters?.assignment;
+    const conversations = await all<Contact & InboxWorkRow & { preview: string | null }>(`SELECT
+      c.id,c.contact,c.contact_name,c.contact_phone,c.contact_username,c.last_message_at,c.human_requested_at,${inboxWorkColumns},
       (SELECT COALESCE(m.body, m.kind) FROM @messages m WHERE m.business_id=c.business_id AND m.conversation_id=c.id
         ORDER BY m.occurred_at DESC,m.id DESC LIMIT 1) AS preview
-      FROM @conversations c WHERE c.business_id=? ${pending ? 'AND c.human_requested_at IS NOT NULL' : ''}
+      FROM @conversations c ${inboxWorkJoin} WHERE c.business_id=? ${pending ? 'AND c.human_requested_at IS NOT NULL' : ''}
+      ${status ? 'AND c.work_status = ?' : ''}
+      ${assignment === 'mine' ? 'AND c.assigned_account_id = ?' : ''}
+      ${assignment === 'unassigned' ? 'AND c.assigned_account_id IS NULL' : ''}
+      ${search ? `AND ${search.sql}` : ''}
       ${cursor ? 'AND (c.last_message_at,c.id) < (?,?)' : ''} ORDER BY c.last_message_at DESC,c.id DESC LIMIT 31`,
-    businessId, ...(cursor ? [cursor.last_message_at, cursor.id] : []));
+    businessId, ...(status ? [status] : []), ...(assignment === 'mine' ? [filters?.viewerId ?? null] : []),
+    ...(search?.args ?? []), ...(cursor ? [cursor.last_message_at, cursor.id] : []));
     const humanPending = (await get<{ total: number }>('SELECT count(*) AS total FROM @conversations WHERE business_id = ? AND human_requested_at IS NOT NULL', businessId))?.total ?? 0;
-    return { conversations: conversations.slice(0, 30), humanPending, next: conversations.length > 30 ? conversations[29].id : null };
+    return { conversations: conversations.slice(0, 30).map(withConversationWork), humanPending, next: conversations.length > 30 ? conversations[29].id : null };
   }
 
   async function send(business: Pick<Business, 'id' | 'token' | 'phoneId'>, id: string, input: unknown,

@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { mkdtemp, rm, rmdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { createPortal } from '../src/server/portal.ts';
+import { openStore } from '../src/server/store.ts';
+import { admitAssistantConversation } from '../src/server/assistant-quota.ts';
 import { textLinks } from '../src/client/links.ts';
 
 test('convierte URL de mapas en enlaces HTTP sin incluir la puntuación del mensaje', () => {
@@ -19,13 +24,20 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   const origin = 'https://portal.example';
   const appSecret = 'webhook-de-prueba';
   const password = 'contrasena-de-prueba-cliente';
+  const directory = await mkdtemp(join(tmpdir(), 'portal-assistant-'));
+  const databasePath = join(directory, 'portal.sqlite');
   const businesses = ['a', 'b'].map((id, index) => ({ id, name: `Negocio ${id}`, email: `${id}@example.com`, password,
     displayPhone: `+1 555 000 000${index + 1}`, wabaId: `100${index}`, phoneId: `200${index}`, token: `meta-fixture-${id}` }));
   const database = process.env.PORTAL_AI_TEST_DATABASE_URL
-    ? { kind: 'postgres', url: process.env.PORTAL_AI_TEST_DATABASE_URL } : { kind: 'sqlite', path: ':memory:' };
+    ? { kind: 'postgres', url: process.env.PORTAL_AI_TEST_DATABASE_URL } : { kind: 'sqlite', path: databasePath };
   const config = { origin, database, businesses, demo: false, port: 8787,
     meta: { graphVersion: 'v27.0', appSecret, verifyToken: 'verificacion-de-prueba' },
     ai: { apiKey: 'openai-fixture', model: 'gpt-6.1-terra' } };
+  const setup = await openStore(config);
+  try {
+    const invite = await setup.accounts.bootstrapAdmin('admin@example.com');
+    assert.equal(await setup.accounts.activate(invite.token, password), true);
+  } finally { await setup.close(); }
   const modelInputs = [];
   const sent = [];
   const background = [];
@@ -60,7 +72,14 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   await once(server, 'listening');
   const base = `http://127.0.0.1:${server.address().port}/api`;
   async function drain() { while (background.length) await Promise.all(background.splice(0)); }
-  t.after(async () => { await drain(); server.close(); await once(server, 'close'); await portal.close(); });
+  t.after(async () => {
+    await drain();
+    server.close();
+    await once(server, 'close');
+    await portal.close();
+    await Promise.all(['', '-wal', '-shm'].map(suffix => rm(databasePath + suffix, { force: true })));
+    await rmdir(directory);
+  });
 
   async function request(path, { cookie, method = 'GET', body, status = 200, headers = {} } = {}) {
     const response = await fetch(`${base}${path}`, { method, headers: { origin, ...headers, ...(cookie && { cookie }),
@@ -74,6 +93,7 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   const [a, b] = businesses;
   const cookieA = await login(a.email);
   const cookieB = await login(b.email);
+  const admin = await login('admin@example.com');
   const replies = { a: 'Abrimos de 9 a 5.', b: 'Abrimos de 10 a 6.' };
   for (const [business, cookie] of [[a, cookieA], [b, cookieB]]) {
     const { data: guide } = await request('/knowledge', { cookie });
@@ -167,17 +187,31 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
 
   await post(`${path}/preview`, cookieB, { question: 'Otro modelo' });
   await request(`${path}/usage`, { cookie: collaborator, status: 403 });
+  await request(`${path}/usage`, { cookie: cookieA, status: 403 });
   await request('/admin/assistant-usage', { cookie: cookieA, status: 403 });
-  await request(`${path}/usage?month=2026-13`, { cookie: cookieA, status: 400 });
+  await request('/admin/assistant-usage?month=2026-13', { cookie: admin, status: 400 });
   const month = new Date().toISOString().slice(0, 7);
-  const { data: [usageA] } = await request(`${path}/usage?month=${month}&businessId=b`, { cookie: cookieA });
+  const { data: [usageA, usageB] } = await request(`/admin/assistant-usage?month=${month}`, { cookie: admin });
   assert.deepEqual(usageA, { businessId: 'a', name: a.name, previewRequests: 2, automaticRequests: 4, inputTokens: 7000,
     cachedTokens: 2500, outputTokens: 375, estimatedNanoUsd: 7_062_500, unpricedRequests: 1 });
-  const { data: usageB } = await request(`${path}/usage`, { cookie: cookieB });
-  assert.deepEqual(usageB, [{ businessId: 'b', name: b.name, previewRequests: 2, automaticRequests: 0, inputTokens: 2800,
-    cachedTokens: 1000, outputTokens: 150, estimatedNanoUsd: 1_412_500, unpricedRequests: 1 }]);
-  const { data: [old] } = await request(`${path}/usage?month=2000-01`, { cookie: cookieA });
+  assert.deepEqual(usageB, { businessId: 'b', name: b.name, previewRequests: 2, automaticRequests: 0, inputTokens: 2800,
+    cachedTokens: 1000, outputTokens: 150, estimatedNanoUsd: 1_412_500, unpricedRequests: 1 });
+  const { data: [old] } = await request('/admin/assistant-usage?month=2000-01', { cookie: admin });
   assert.equal(old.previewRequests + old.automaticRequests, 0);
+
+  const quotaPath = '/admin/assistant-quota';
+  const setLimit = (businessId, limit, cookie = admin, status = 200) => request(quotaPath, { cookie, method: 'PUT', body: { businessId, limit }, status });
+  const { data: quota } = await request(quotaPath, { cookie: admin });
+  assert.deepEqual(quota.businesses.map(row => [row.businessId, row.limit, row.used]), [['a', 1000, 4], ['b', 1000, 0]]);
+  await request(quotaPath, { cookie: cookieA, status: 403 });
+  await setLimit('a', 5, cookieA, 403);
+  await setLimit('a', -1, admin, 400);
+  assert.equal((await setLimit('a', 5)).data.status, 'near');
+  assert.deepEqual((await request(`${path}/quota`, { cookie: cookieA })).data, { status: 'near' });
+  assert.equal((await request('/session', { cookie: cookieA })).data.assistantQuota, 'near');
+  await request(`${path}/quota`, { cookie: collaborator, status: 403 });
+  assert.equal((await request('/session', { cookie: collaborator })).data.assistantQuota, undefined);
+  await setLimit('a', 1000);
 
   const pdf = Buffer.from('%PDF-1.4\nMenú de prueba\n%%EOF');
   const target = `${base}/knowledge/faq-files?name=${encodeURIComponent('Menú del día.pdf')}`;
@@ -222,4 +256,39 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   withMenu.content.faqs.at(-1).answer = 'Consulta nuestro menú en sucursal.';
   await request('/knowledge', { cookie: cookieA, method: 'PUT', body: withMenu });
   await request(filePath, { status: 404 });
+
+  await setLimit('b', 1);
+  await request(path, { cookie: cookieB, method: 'PUT', body: { enabled: true } });
+  const beforeQuota = modelInputs.length;
+  const candidates = ['12025550161', '12025550162'];
+  await webhook(...candidates.map(phone => message(b, '¿Cuál es su horario?', phone)));
+  await drain();
+  assert.equal(modelInputs.length, beforeQuota + 1);
+  const { data: inboxB } = await request('/conversations', { cookie: cookieB });
+  const testedChats = inboxB.conversations.filter(row => candidates.includes(row.contact_phone));
+  assert.equal(testedChats.length, 2);
+  const manual = testedChats.find(row => row.human_requested_at);
+  const automatic = testedChats.find(row => !row.human_requested_at);
+  assert.ok(manual && automatic);
+  assert.deepEqual((await request(`${path}/quota`, { cookie: cookieB })).data, { status: 'reached' });
+  await post(`/conversations/${manual.id}/messages`, cookieB, { requestId: randomUUID(), body: 'Te atiendo en la bandeja.' });
+  await webhook(message(b, 'Otra pregunta del mismo chat', automatic.contact_phone));
+  await drain();
+  assert.equal(modelInputs.length, beforeQuota + 2);
+  assert.equal((await request(quotaPath, { cookie: admin })).data.businesses.find(row => row.businessId === 'b').used, 1);
+
+  const persisted = await openStore(config);
+  try {
+    const next = new Date(`${month}-01T00:00:00.000Z`);
+    next.setUTCMonth(next.getUTCMonth() + 1);
+    assert.equal(await persisted.transaction(tx => admitAssistantConversation(tx, 'b', manual.id, next.valueOf())), true);
+    assert.equal(await persisted.transaction(tx => admitAssistantConversation(tx, 'b', automatic.id, next.valueOf())), false);
+    assert.equal((await persisted.assistantQuota.report()).businesses.find(row => row.businessId === 'b').used, 1);
+  } finally { await persisted.close(); }
+
+  await setLimit('b', 0);
+  assert.deepEqual((await request(`${path}/quota`, { cookie: cookieB })).data, { status: 'paused' });
+  await webhook(message(b, '¿Me siguen atendiendo?', automatic.contact_phone));
+  await drain();
+  assert.equal(modelInputs.length, beforeQuota + 2);
 });

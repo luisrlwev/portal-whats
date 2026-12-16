@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react';
 import { request, wasAborted } from '../client/api.ts';
-import type { AssistantSettings } from '../types.ts';
+import type { AssistantQuotaStatus, AssistantSettings } from '../types.ts';
 import { AssistantPreviewChat } from './AssistantPreviewChat.tsx';
 
 const path = '/knowledge/assistant';
 interface Props {
   visible: boolean;
+  quota?: AssistantQuotaStatus;
   onEnabled: (enabled: boolean) => void;
   report: (error: unknown) => void;
   clearError: () => void;
 }
 
-export function AssistantPanel({ visible, onEnabled, report, clearError }: Props) {
+export function AssistantPanel({ visible, quota, onEnabled, report, clearError }: Props) {
   const [settings, setSettings] = useState<AssistantSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
@@ -38,14 +39,16 @@ export function AssistantPanel({ visible, onEnabled, report, clearError }: Props
       const value = await request<AssistantSettings>(path, 'PUT', { enabled: !settings.enabled });
       setSettings(value);
       onEnabled(value.enabled);
-      setStatus(value.enabled ? 'Las respuestas automáticas están activas.' : 'La bandeja está en atención manual.');
+      setStatus(value.enabled ? 'La configuración de atención automática se guardó.' : 'La bandeja está en atención manual.');
     } catch (error) { report(error); }
     finally { setBusy(false); }
   }
 
+  const mode = !settings?.enabled ? 'Atención manual' : quota === 'paused' ? 'Respuestas automáticas pausadas por la agencia' :
+    quota === 'reached' ? 'Respuestas automáticas para conversaciones ya atendidas por la IA' : 'Respuestas automáticas activas';
   return <section className="admin-card assistant-panel" aria-label="Asistente de IA" hidden={!visible}>
     <header className="assistant-header">
-      <div><h2>Asistente de IA</h2>{settings?.available && <p>{settings.enabled ? 'Respuestas automáticas activas' : 'Atención manual'}</p>}</div>
+      <div><h2>Asistente de IA</h2>{settings?.available && <p>{mode}</p>}</div>
       {settings?.available && <button type="button" className="secondary" disabled={busy} onClick={() => void toggle()}>
         {settings.enabled ? 'Desactivar respuestas automáticas' : 'Activar respuestas automáticas'}
       </button>}

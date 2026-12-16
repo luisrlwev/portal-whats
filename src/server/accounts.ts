@@ -33,6 +33,11 @@ export function findBusinessSuspension(query: Queries, businessId: string) {
   return query.get<{ business_id: string }>('SELECT business_id FROM @suspended_businesses WHERE business_id = ?', businessId);
 }
 
+function releaseConversationAssignments(query: Queries, businessId: string, accountId: string) {
+  return query.run(`UPDATE @conversations SET assigned_account_id = NULL, work_version = work_version + 1
+    WHERE business_id = ? AND assigned_account_id = ?`, businessId, accountId);
+}
+
 type Account = { id: string; email: string; password_hash: string | null } & (
   { role: 'member'; business_id: string } | { role: 'superadmin'; business_id: null }
 );
@@ -221,6 +226,7 @@ export function accountStore(db: Database, initialKnowledge: string) {
         await tx.run('DELETE FROM @account_sessions WHERE account_id = ?', accountId);
         await tx.run('DELETE FROM @invitations WHERE account_id = ?', accountId);
         await tx.run('UPDATE @accounts SET email = ?, password_hash = NULL WHERE id = ?', email, accountId);
+        await releaseConversationAssignments(tx, account.business_id, accountId);
         return account.suspended ? null : invitePending(tx, account, email, account.business_id);
       });
     },
@@ -247,6 +253,7 @@ export function accountStore(db: Database, initialKnowledge: string) {
         }
         await tx.run('DELETE FROM @account_sessions WHERE account_id = ?', accountId);
         await tx.run('DELETE FROM @invitations WHERE account_id = ?', accountId);
+        await releaseConversationAssignments(tx, account.business_id, accountId);
         if (action === 'suspend') {
           await tx.run('INSERT INTO @suspended_accounts (account_id) VALUES (?) ON CONFLICT (account_id) DO NOTHING', accountId);
           return;

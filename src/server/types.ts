@@ -1,4 +1,4 @@
-import type { Contact, Message } from '../types.ts';
+import type { Contact, ConversationStatus, Message } from '../types.ts';
 
 export interface Business {
   id: string;
@@ -32,6 +32,10 @@ export interface ConversationRow extends Contact {
   business_id: string;
   contact_user_id: string | null;
   last_inbound_at: number;
+  work_status: ConversationStatus;
+  work_status_at: number | null;
+  work_version: number;
+  assigned_account_id: string | null;
 }
 
 export interface MessageRow extends Message {

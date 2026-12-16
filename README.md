@@ -69,7 +69,11 @@ Cada pregunta frecuente admite un archivo PDF, JPG, PNG o WebP de hasta 4 MB, po
 2. El dueño guarda su **Base de conocimiento** y usa **Asistente de IA → Chat de prueba**. Puede hacer preguntas de seguimiento, revisar cuándo el asistente pediría apoyo humano y elegir **Nuevo chat** para volver a probar desde cero tras ajustar la guía. La prueba usa la guía guardada y hasta los ocho mensajes previos. El historial se conserva en la página actual y el chat no envía mensajes a WhatsApp.
 3. El dueño puede activar las respuestas automáticas por negocio. Con WhatsApp conectado, la IA contesta mensajes entrantes de texto y canaliza al equipo cuando se necesita atención humana. Si la IA falla, la conversación queda pendiente de atención en la bandeja. Cada negocio inicia en atención manual.
 
-En **Uso de IA**, el dueño ve su negocio y el superadministrador puede comparar todos los negocios y consultar el total del mes (UTC). El reporte registra llamadas de prueba, llamadas automáticas, tokens y gasto estimado en USD desde el despliegue del reporte. Las solicitudes sin datos de uso o con un modelo sin tarifa configurada quedan por estimar. Las respuestas estándar de `gpt-6.1-terra` se estiman con la tarifa de entrada, caché y salida. [Tarifas de GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra)
+En **Superadministrador → Uso de IA**, la agencia puede comparar negocios, consultar el gasto estimado y ajustar el cupo mensual de cada negocio. El reporte de OpenAI registra llamadas de prueba, llamadas automáticas, tokens y gasto estimado en USD. Las solicitudes sin datos de uso o con un modelo sin tarifa configurada quedan por estimar. El reporte y la configuración del cupo son exclusivos del superadministrador. [Tarifas de GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra)
+
+El cupo predeterminado es de **1,000 conversaciones automáticas por negocio y por mes UTC**. El primer intento automático de cada conversación ocupa un lugar en el mes y sus siguientes mensajes usan el mismo lugar. El chat de prueba queda fuera del cupo. La migración del mes en curso recupera las conversaciones que ya tienen mensajes de IA guardados.
+
+El dueño recibe un aviso dentro del portal al llegar al **80%** y otro al agotar el cupo. Las conversaciones nuevas que exceden el límite quedan en **Piden atención** para el equipo. La IA puede continuar con las conversaciones que ya contaron ese mes. Un cupo de **0** pausa las respuestas automáticas del negocio. El contador se renueva al empezar el mes siguiente.
 
 ## Conectar un número que ya usa WhatsApp Business
 
@@ -91,10 +95,18 @@ En un servidor propio, también puedes usar `PORTAL_DB_PATH` con una ruta SQLite
 
 La bandeja envía texto cuando el contacto escribió dentro de las últimas 24 horas. Los adjuntos entrantes aparecen por tipo. La base de conocimiento es una guía para el equipo que atiende manualmente. El estado **Sin confirmación** indica que el proveedor pudo recibir el envío y se resolverá si llega un estado de entrega.
 
+## Bandeja de equipo
+
+En **Conversaciones**, busca por nombre, número, usuario o texto de cualquier mensaje del negocio. Puedes combinar la búsqueda con **Piden atención**, el estado de la conversación o el filtro de asignación.
+
+El dueño puede elegir a cualquier integrante activo de su equipo en **Responsable**. Un colaborador puede tomar una conversación sin asignar y actualizar o liberar las que tiene a su cargo. Si se suspende o se retira el acceso de un integrante, sus conversaciones quedan sin responsable.
+
+Cada conversación puede quedar **Abierta**, **En seguimiento** o **Resuelta**. Al resolverla, se retira de **Piden atención**. Si el contacto vuelve a escribir, el portal la reabre y conserva su responsable e historial. En modo soporte se puede consultar este seguimiento.
+
 ## Prioridades del portal
 
 1. **Privacidad y eliminación de datos.** Configurar `PORTAL_PRIVACY_RESPONSIBLE_NAME` y `PORTAL_PRIVACY_ADDRESS` en Production de Vercel con el nombre y domicilio aprobados para el aviso. El siguiente despliegue los muestra públicamente en `/privacidad`. Registrar esa ruta como política y `/eliminacion-de-datos` como URL de instrucciones en **Configuración de la app → Básica** de Meta. [Campos de Meta](https://developers.facebook.com/documentation/development/create-an-app/app-dashboard/basic-settings)
 2. **Estado y reconexión de WhatsApp.** Mostrar el estado del número, la actividad y la vigencia de la autorización por negocio. Permitir reautorizar el mismo número.
 3. **Demo guiada.** Probar la bandeja, la atención manual y el asistente con datos ficticios.
 4. **Bandeja de equipo.** Buscar conversaciones, asignarlas y dar seguimiento a su estado.
-5. **Control del gasto de IA.** Definir un presupuesto por negocio y avisar al dueño cuando se acerque al límite.
+5. **Cupo mensual de IA.** El superadministrador ajusta el límite de conversaciones automáticas por negocio. El dueño recibe avisos dentro del portal.

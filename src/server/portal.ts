@@ -12,6 +12,7 @@ import { blankKnowledge, openStore } from './store.ts';
 import { createWhatsApp, HttpError, matchesSecret, validSignature } from './whatsapp.ts';
 import { wantsPerson } from '../whatsapp-handoff.ts';
 import { demoScenarios } from '../demo-scenarios.ts';
+import { conversationWorkInput, inboxOptions, inboxTeam, updateConversationWork } from './inbox-work.ts';
 import { createMetaClient, decryptToken, encryptToken, isMetaId } from './meta.ts';
 import { whatsappStatus } from './whatsapp-connections.ts';
 import { assistantHandoff, createAssistant } from './assistant.ts';
@@ -21,7 +22,7 @@ import { faqFileType } from './faq-files.ts';
 const cookieName = 'portal_whats_session';
 const maxWebhookBytes = 2 * 1024 * 1024;
 const maxLogoEncodedLength = Math.ceil(brandingLogoUploadMaxBytes / 3) * 4;
-const supportRoute = /^\/api\/admin\/support\/([a-f0-9-]{36})(\/close|\/knowledge|\/branding(?:\/logo)?|\/conversations(?:\/[a-f0-9-]{36})?)$/;
+const supportRoute = /^\/api\/admin\/support\/([a-f0-9-]{36})(\/close|\/knowledge|\/branding(?:\/logo)?|\/conversations(?:\/[a-f0-9-]{36}(?:\/work)?)?)$/;
 
 function json(res: ServerResponse, value: unknown, status = 200) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
@@ -178,7 +179,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
       try {
         const input = await store.assistantJobs.input(job);
         if (!input) return;
-        const result = await assistant({ businessId, source: 'automatic' }, guide.content, input.question, input.context);
+        const result = await assistant({ job, source: 'automatic' }, guide.content, input.question, input.context);
         const sent = await whatsapp.send(connections.get(businessId) ?? { id: businessId, phoneId: '' }, conversationId,
           { requestId: job.messageId, body: result.reply }, { job, handoff: result.handoff });
         if (sent?.status === 'failed') await store.assistantJobs.handoff(job);
@@ -288,6 +289,18 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         if (isAdminRoute && actionPath === '/assistant-usage' && method === 'GET') {
           return json(res, await store.assistantUsage.monthly(usageMonth(url.searchParams.get('month'))));
         }
+        if (isAdminRoute && actionPath === '/assistant-quota') {
+          if (method === 'GET') return json(res, await store.assistantQuota.report());
+          if (method === 'PUT') {
+            const { businessId: target, limit } = objectFields(parseJson(await rawBody(req, 4_000)));
+            if (typeof target !== 'string' || !/^(?:[ab]|[a-f0-9-]{36})$/.test(target) ||
+                typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 0) {
+              throw new HttpError(400, 'Selecciona un negocio e ingresa un cupo entero de cero o más.');
+            }
+            return json(res, await store.assistantQuota.setLimit(target, limit));
+          }
+          throw new HttpError(405, 'Método no permitido.');
+        }
         if (isAdminRoute && actionPath === '/business-access' && method === 'POST') {
           const { businessId: target, suspended } = objectFields(parseJson(await rawBody(req, 4000)));
           if (typeof target !== 'string' || !/^(?:[ab]|[a-f0-9-]{36})$/.test(target) || typeof suspended !== 'boolean') {
@@ -365,6 +378,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         const status = owner && signup ? whatsappStatus(await store.whatsappConnections.read(businessId)) : null;
         return json(res, { name, email: account.email, displayPhone, demo: config.demo, connected: await isConnected(business.id), businessRole: owner ? 'owner' : 'collaborator',
           ...(status && { whatsappStatus: status.status }),
+          ...(assistant && owner && { assistantQuota: await store.assistantQuota.notice(business.id) }),
           ...(assistant && { assistantEnabled: await store.assistantJobs.enabled(business.id) }) });
       }
       if (pathname.startsWith('/api/whatsapp/connection')) {
@@ -437,15 +451,24 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         }
       }
       if (method === 'GET' && pathname === '/api/conversations') {
+        const filters = inboxOptions(url.searchParams);
         if (account.role === 'member') await scheduleAssistant([business.id]);
-        return json(res, await whatsapp.inbox(business.id, url.searchParams.get('before'), url.searchParams.get('pending') === '1'));
+        return json(res, await whatsapp.inbox(business.id, url.searchParams.get('before'), filters.pending,
+          { ...filters, viewerId: account.role === 'member' ? account.id : null }));
       }
-      const conversation = pathname.match(/^\/api\/conversations\/([a-f0-9-]{36})(\/messages|\/simulate)?$/);
+      if (method === 'GET' && pathname === '/api/conversations/team' && account.role === 'member') {
+        return json(res, await inboxTeam(store, business.id, account.id, Boolean(account.owner)));
+      }
+      const conversation = pathname.match(/^\/api\/conversations\/([a-f0-9-]{36})(\/messages|\/simulate|\/work)?$/);
       if (conversation) {
         const [, id, action] = conversation;
         if (method === 'GET' && !action) {
           const thread = await whatsapp.thread(business.id, id, url.searchParams.get('before'));
           return json(res, account.role === 'superadmin' ? { ...thread, canReply: false } : thread);
+        }
+        if (method === 'PUT' && action === '/work' && account.role === 'member') {
+          const input = conversationWorkInput(parseJson(await rawBody(req, 4_000)));
+          return json(res, await updateConversationWork(store, { id: account.id, businessId: business.id, sessionToken: token }, id, input));
         }
         if (method === 'POST' && action === '/messages') return json(res, await whatsapp.send(connection ?? { id: business.id, phoneId: '' }, id, parseJson(await rawBody(req))));
         if (method === 'POST' && action === '/simulate' && config.demo) {
@@ -455,8 +478,11 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         }
       }
       if (pathname === '/api/knowledge/assistant/usage' && method === 'GET') {
-        if (account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede consultar el uso de IA de su negocio.');
-        return json(res, await store.assistantUsage.monthly(usageMonth(url.searchParams.get('month')), businessId));
+        throw new HttpError(403, 'El consumo de OpenAI solo está disponible en la administración del portal.');
+      }
+      if (pathname === '/api/knowledge/assistant/quota' && method === 'GET') {
+        if (account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede consultar el aviso de su negocio.');
+        return json(res, { status: await store.assistantQuota.notice(business.id) });
       }
       if (pathname === '/api/knowledge/assistant' || pathname === '/api/knowledge/assistant/preview') {
         if (account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede configurar y probar la IA.');
