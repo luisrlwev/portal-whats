@@ -73,6 +73,9 @@ function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
         <button className="primary" disabled={!interactive || busy}>Entrar</button>
         {(error || notice) && <p className="error" role="alert">{error || notice}</p>}
       </form>
+      <div className="login-demo-link">
+        <a href="/demo" className="secondary">Probar demo guiada</a>
+      </div>
       {demo && <div className="demo-accounts"><p>Probar con una cuenta demo</p><div className="accounts">
         {demoAccounts.map(account => <button key={account.email} className="secondary" type="button" disabled={busy}
           onClick={() => void login(account.email, account.password)}>{account.name}</button>)}

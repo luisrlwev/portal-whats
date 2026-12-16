@@ -5,8 +5,20 @@ import type { AssistantMessage, AssistantReply } from '../types.ts';
 import { LinkedText } from './LinkedText.tsx';
 
 interface PreviewTurn { question: string; answer: AssistantReply }
+export type PreviewAnswer = (question: string, context: AssistantMessage[], signal: AbortSignal) => Promise<AssistantReply>;
 
-export function AssistantPreviewChat({ visible, report }: { visible: boolean; report: (error: unknown) => void }) {
+const askAssistant: PreviewAnswer = (question, context, signal) =>
+  request<AssistantReply>('/knowledge/assistant/preview', 'POST', { question, context }, signal);
+
+interface Props {
+  visible: boolean;
+  report: (error: unknown) => void;
+  ask?: PreviewAnswer;
+  description?: string;
+  examples?: string[];
+}
+
+export function AssistantPreviewChat({ visible, report, ask = askAssistant, description, examples }: Props) {
   const [turns, setTurns] = useState<PreviewTurn[]>([]);
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState('');
@@ -21,8 +33,8 @@ export function AssistantPreviewChat({ visible, report }: { visible: boolean; re
     if (visible && log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [visible, turns, pending]);
 
-  async function send() {
-    const question = draft.trim();
+  async function send(text: string) {
+    const question = text.trim();
     if (!question || active.current) return;
     const controller = new AbortController();
     active.current = controller;
@@ -35,7 +47,7 @@ export function AssistantPreviewChat({ visible, report }: { visible: boolean; re
     setDraft('');
     input.current?.focus({ preventScroll: true });
     try {
-      const answer = await request<AssistantReply>('/knowledge/assistant/preview', 'POST', { question, context }, controller.signal);
+      const answer = await ask(question, context, controller.signal);
       if (!controller.signal.aborted) setTurns(current => [...current, { question, answer }]);
     } catch (failure) {
       if (controller.signal.aborted) return;
@@ -60,7 +72,7 @@ export function AssistantPreviewChat({ visible, report }: { visible: boolean; re
     <header className="assistant-preview-header">
       <div>
         <h3 id="assistant-preview-title">Chat de prueba</h3>
-        <p>Usa la guía guardada y los mensajes recientes del chat. Los mensajes de prueba solo aparecen aquí.</p>
+        <p>{description ?? 'Usa la guía guardada y los mensajes recientes del chat. Los mensajes de prueba solo aparecen aquí.'}</p>
       </div>
       <button type="button" className="secondary" onClick={reset} disabled={Boolean(pending) || !(turns.length || draft || error)}>Nuevo chat</button>
     </header>
@@ -79,7 +91,11 @@ export function AssistantPreviewChat({ visible, report }: { visible: boolean; re
         <p className="assistant-preview-pending">El asistente está escribiendo…</p>
       </div>}
     </div>
-    <form className="assistant-preview-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
+    <form className="assistant-preview-composer" onSubmit={event => { event.preventDefault(); void send(draft); }}>
+      {examples && <div className="demo-examples" aria-label="Preguntas de ejemplo">
+        {examples.map(question => <button className="secondary" type="button" key={question} disabled={Boolean(pending)}
+          onClick={() => void send(question)}>{question}</button>)}
+      </div>}
       <label htmlFor="assistant-preview-draft">Mensaje de prueba</label>
       <div className="reply-row">
         <textarea id="assistant-preview-draft" ref={input} value={draft} rows={2} maxLength={assistantQuestionLimit}
@@ -87,7 +103,7 @@ export function AssistantPreviewChat({ visible, report }: { visible: boolean; re
           onKeyDown={event => {
             if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
             event.preventDefault();
-            void send();
+            void send(draft);
           }} />
         <button className="primary" type="submit" disabled={Boolean(pending) || !draft.trim()}>Enviar</button>
       </div>

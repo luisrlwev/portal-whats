@@ -2,6 +2,12 @@
 
 Piloto de atención manual con dos negocios. Cada cuenta abre su propia bandeja y base de conocimiento. El portal usa Next.js (Pages Router), React, TypeScript, Node.js 22 y PostgreSQL en Vercel. La demo local conserva SQLite y su archivo existente. Es una aplicación independiente del panel interno de Hago Páginas Web.
 
+## Demo guiada
+
+Abre **Probar demo guiada** desde el inicio de sesión o entra a `/demo`. Puedes cambiar entre **Flor de Marea** y **Taller Horizonte**, filtrar la bandeja, simular mensajes y responder como parte del equipo. En el tercer paso puedes conversar con el asistente simulado y ver cuándo solicitaría atención humana.
+
+La demo funciona en el navegador con datos ficticios, funciona sin cuenta y no consume la API de OpenAI ni envía mensajes de WhatsApp. **Reiniciar demo**, cambiar de negocio o recargar la página restaura los ejemplos. La ruta queda disponible cuando se despliega el portal.
+
 ## Demo local
 
 Desde `C:\xampp\htdocs\portal-whats`, ejecuta `npm.cmd ci` y luego `npm.cmd run demo`. Abre [el portal local](http://127.0.0.1:8787) y selecciona **Flor de Marea** o **Taller Horizonte** en la pantalla de acceso. Los números, cuentas y mensajes de la demo son ficticios. La demo conserva sus cambios en `hpw-portal-whats-demo.sqlite`, en la carpeta temporal del usuario, y usa el mismo archivo que el piloto anterior.

@@ -9,7 +9,9 @@ import { objectFields } from './types.ts';
 import type { PortalConfig } from './types.ts';
 import { AccountError, businessSuspendedMessage, normalizeEmail, sessionLength } from './accounts.ts';
 import { blankKnowledge, openStore } from './store.ts';
-import { createWhatsApp, HttpError, matchesSecret, validSignature, wantsPerson } from './whatsapp.ts';
+import { createWhatsApp, HttpError, matchesSecret, validSignature } from './whatsapp.ts';
+import { wantsPerson } from '../whatsapp-handoff.ts';
+import { demoScenarios } from '../demo-scenarios.ts';
 import { createMetaClient, decryptToken, encryptToken, isMetaId } from './meta.ts';
 import { whatsappStatus } from './whatsapp-connections.ts';
 import { assistantHandoff, createAssistant } from './assistant.ts';
@@ -124,22 +126,9 @@ function knowledgeInput(value: unknown) {
 }
 
 async function seedDemo(store: Awaited<ReturnType<typeof openStore>>) {
-  await store.seedDemo('a', { ...blankKnowledge(), services: 'Ramos de temporada, arreglos para eventos y entregas locales.',
-    terms: 'Confirma disponibilidad y costo de entrega antes de aceptar el pedido.',
-    quoting: 'Pregunta la fecha, la colonia de entrega y el presupuesto aproximado.',
-    faqs: [{ question: '¿Hacen entregas?', answer: 'Sí, hacemos entregas locales. Compártenos tu colonia para confirmar la cobertura.' }] }, [
-    { contact: '12025550150', name: 'Mariana Ortega', pending: true, minutes: 4, texts: ['Hola, busco un ramo para el cumpleaños de mi mamá.', '¡Hola, Mariana! Sí podemos ayudarte. ¿Para qué día lo necesitas?', 'Para mañana. ¿Puedo hablar con una persona para confirmar la entrega?'] },
-    { contact: '12025550151', name: 'Diego Luna', texts: ['¿Tienen flores blancas disponibles esta semana?'], minutes: 23 },
-    { contact: '12025550152', name: 'Renata Salas', texts: ['Gracias, el arreglo llegó perfecto.'], minutes: 75 },
-  ]);
-  await store.seedDemo('b', { ...blankKnowledge(), services: 'Servicio preventivo, revisión de frenos y diagnóstico mecánico.',
-    terms: 'Las reparaciones se cotizan después del diagnóstico.',
-    quoting: 'Pregunta marca, modelo, año y qué problema presenta el vehículo.',
-    faqs: [{ question: '¿Puedo agendar una revisión?', answer: 'Sí. Dinos qué vehículo tienes y qué horario te funciona.' }] }, [
-    { contact: '12025550150', name: 'Mariana Ortega', minutes: 6, texts: ['Hola, ¿tienen cita para revisar los frenos de mi coche?'] },
-    { contact: '12025550153', name: 'Javier Ríos', pending: true, minutes: 36, texts: ['Necesito hablar con una persona para confirmar el diagnóstico.'] },
-    { contact: '12025550154', name: 'Andrea Ruiz', texts: ['¿Qué incluye el servicio preventivo?'], minutes: 91 },
-  ]);
+  for (const { id, knowledge, conversations } of demoScenarios) {
+    await store.seedDemo(id, { ...blankKnowledge(), ...knowledge }, conversations);
+  }
 }
 
 export async function createPortal(config: PortalConfig, { fetcher, defer }: { fetcher?: typeof fetch; defer?: (work: Promise<void>) => void } = {}) {

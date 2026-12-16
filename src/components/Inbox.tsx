@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { errorMessage, request } from '../client/api.ts';
+import { errorMessage } from '../client/api.ts';
+import { inboxApi } from '../client/inbox.ts';
+import type { InboxSource } from '../client/inbox.ts';
 import { LinkedText } from './LinkedText.tsx';
-import type { Contact, InboxPage, Message, ReplyInput, ReplyResult, ThreadPage } from '../types.ts';
+import type { Contact, InboxPage, Message, ReplyInput, ThreadPage } from '../types.ts';
 
 const clock = new Intl.DateTimeFormat('es-MX', { hour: 'numeric', minute: '2-digit' });
 const day = new Intl.DateTimeFormat('es-MX', { day: 'numeric', month: 'short' });
@@ -33,7 +35,9 @@ function mergeById<T extends { id: string }>(first: T[], second: T[]) {
 interface SharedProps { visible: boolean; demo: boolean; scope: string; report: (error: unknown) => void; clearError: () => void }
 type LoadedThread = ThreadPage & { expanded?: boolean };
 
-export function Inbox({ visible, demo, scope, report, clearError }: SharedProps) {
+export function Inbox({ visible, demo, scope, report, clearError, source }: SharedProps & { source?: InboxSource }) {
+  const data = useMemo(() => source ?? inboxApi(scope), [scope, source]);
+  const poll = !source;
   const [pending, setPending] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const [list, setList] = useState<InboxPage | null>(null);
@@ -46,11 +50,7 @@ export function Inbox({ visible, demo, scope, report, clearError }: SharedProps)
   const refresh = useCallback(async (before: string | null = null, signal?: AbortSignal) => {
     if (pagingList.current && !before) return;
     const sequence = ++listSequence.current;
-    function page(cursor: string | null) {
-      const query = new URLSearchParams({ pending: pending ? '1' : '0' });
-      if (cursor) query.set('before', cursor);
-      return request<InboxPage>(`${scope}/conversations?${query}`, 'GET', undefined, signal);
-    }
+    const page = (cursor: string | null) => data.page(pending, cursor, signal);
     try {
       const fresh = await page(before);
       if (sequence !== listSequence.current || signal?.aborted) return;
@@ -72,17 +72,17 @@ export function Inbox({ visible, demo, scope, report, clearError }: SharedProps)
     } catch (failure) {
       if (sequence === listSequence.current && !signal?.aborted) report(failure);
     }
-  }, [pending, report, scope]);
+  }, [data, pending, report]);
 
   useEffect(() => {
     if (!visible) return;
     const controller = new AbortController();
     void refresh(null, controller.signal);
-    const interval = window.setInterval(() => {
+    const interval = poll ? window.setInterval(() => {
       if (document.visibilityState === 'visible') void refresh(null, controller.signal);
-    }, 7000);
-    return () => { window.clearInterval(interval); controller.abort(); };
-  }, [refresh, visible]);
+    }, 7000) : undefined;
+    return () => { if (interval !== undefined) window.clearInterval(interval); controller.abort(); };
+  }, [poll, refresh, visible]);
 
   function changeFilter(value: boolean) {
     if (pending === value) return;
@@ -125,17 +125,16 @@ export function Inbox({ visible, demo, scope, report, clearError }: SharedProps)
       {list?.next && <button type="button" className="secondary more" disabled={paging} onClick={() => void more()}>Cargar más</button>}
     </div>
     <div className="chat">
-      {active ? <Chat key={active} id={active} visible={visible} demo={demo} scope={scope} report={report} clearError={clearError} refreshInbox={refresh}
+      {active ? <Chat key={active} id={active} visible={visible} demo={demo} scope={scope} report={report} clearError={clearError} refreshInbox={refresh} data={data} poll={poll}
         onBack={() => { setActive(null); window.requestAnimationFrame(() => allFilter.current?.focus()); }} /> :
         <div className="empty-chat">Selecciona una conversación.</div>}
     </div>
   </section>;
 }
 
-interface ChatProps extends SharedProps { id: string; onBack: () => void; refreshInbox: () => Promise<void> }
+interface ChatProps extends SharedProps { id: string; onBack: () => void; refreshInbox: () => Promise<void>; data: InboxSource; poll: boolean }
 
-function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInbox }: ChatProps) {
-  const path = `${scope}/conversations/${id}`;
+function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInbox, data, poll }: ChatProps) {
   const [thread, setThread] = useState<LoadedThread | null>(null);
   const [reply, setReply] = useState('');
   const [replyStatus, setReplyStatus] = useState('');
@@ -155,8 +154,7 @@ function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInb
     if (paused.current && !before && !end) return;
     const sequence = ++readSequence.current;
     try {
-      const suffix = before ? `?before=${encodeURIComponent(before)}` : '';
-      const fresh = await request<ThreadPage>(`${path}${suffix}`, 'GET', undefined, signal);
+      const fresh = await data.thread(id, before, signal);
       if (sequence !== readSequence.current || signal?.aborted) return;
       const box = pane.current;
       scroll.current = before && box ? { height: box.scrollHeight } :
@@ -170,17 +168,17 @@ function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInb
     } catch (failure) {
       if (sequence === readSequence.current && !signal?.aborted) report(failure);
     }
-  }, [path, report]);
+  }, [data, id, report]);
 
   useEffect(() => {
     if (!visible) return;
     const controller = new AbortController();
     void refresh({ signal: controller.signal });
-    const interval = window.setInterval(() => {
+    const interval = poll ? window.setInterval(() => {
       if (document.visibilityState === 'visible') void refresh({ signal: controller.signal });
-    }, 7000);
-    return () => { window.clearInterval(interval); controller.abort(); };
-  }, [refresh, visible]);
+    }, 7000) : undefined;
+    return () => { if (interval !== undefined) window.clearInterval(interval); controller.abort(); };
+  }, [poll, refresh, visible]);
 
   useEffect(() => {
     const box = pane.current;
@@ -201,7 +199,7 @@ function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInb
     const input = lastDraft.current?.body === body ? lastDraft.current : { body, requestId: crypto.randomUUID() };
     lastDraft.current = input;
     try {
-      const result = await request<ReplyResult>(`${path}/messages`, 'POST', input);
+      const result = await data.reply(id, input);
       setReply('');
       lastDraft.current = null;
       if (result.status === 'sending' || result.status === 'unknown') {
@@ -216,11 +214,11 @@ function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInb
 
   async function simulate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const body = new FormData(event.currentTarget).get('body');
+    const body = String(new FormData(event.currentTarget).get('body') ?? '');
     setDemoError('');
     setSimulating(true);
     try {
-      await request(`${path}/simulate`, 'POST', { body });
+      await data.simulate(id, body);
       dialog.current?.close();
       await Promise.all([refresh({ end: true }), refreshInbox()]);
     } catch (failure) { setDemoError(errorMessage(failure)); }

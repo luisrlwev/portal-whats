@@ -1,5 +1,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { ConversationSummary, InboxPage, Message, ReplyResult, SendStatus, ThreadPage } from '../types.ts';
+import { wantsPerson } from '../whatsapp-handoff.ts';
 import type { openStore } from './store.ts';
 import type { Queries } from './database.ts';
 import { objectFields } from './types.ts';
@@ -43,13 +44,6 @@ export function validSignature(body: Buffer, signature: unknown, secret: string)
 
 const entries = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 const shortText = (value: unknown, limit: number) => typeof value === 'string' ? value.replaceAll('\0', '').trim().slice(0, limit) : '';
-
-// Preserve the panel's text-reply window and explicit handoff behavior in manual mode.
-export function wantsPerson(body: string) {
-  const text = body.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim();
-  return /^(?:humano|asesor|atencion humana|persona)[.!?\s]*$/i.test(text) ||
-    /\b(?:hablar|contactar|comunicarme)\s+con\s+(?:una persona|alguien del equipo|(?:un |una )?(?:asesor(?:a)?|agente humano|humano))\b/i.test(text);
-}
 
 export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, config: PortalConfig, fetcher: typeof fetch = fetch) {
   const { get, all, transaction } = store;
