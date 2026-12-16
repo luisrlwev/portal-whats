@@ -8,11 +8,22 @@ export type KnowledgeContent = Record<KnowledgeField, string> & { businessName: 
 export interface Knowledge { content: KnowledgeContent; version: number }
 
 export type BusinessRole = 'owner' | 'collaborator';
-export interface Session { name: string; email: string; displayPhone: string; demo: boolean; connected: boolean; businessRole: BusinessRole; assistantEnabled?: boolean }
+export interface WhatsAppStatus {
+  status: 'disconnected' | 'pending' | 'connected' | 'expiring' | 'expired' | 'reauthorize';
+  displayPhone: string;
+  subscribed: boolean;
+  expiresAt: number | null;
+  lastMessageAt: number | null;
+}
+export interface Session {
+  name: string; email: string; displayPhone: string; demo: boolean; connected: boolean; businessRole: BusinessRole;
+  assistantEnabled?: boolean;
+  whatsappStatus?: WhatsAppStatus['status'];
+}
 export interface AdminSession { role: 'superadmin'; email: string }
 export type PortalSession = Session | AdminSession;
 export interface AdminMember { id: string; email: string; active: boolean; suspended: boolean; businessRole: BusinessRole }
-export interface AdminBusiness { id: string; name: string; suspended: boolean; members: AdminMember[] }
+export interface AdminBusiness { id: string; name: string; suspended: boolean; members: AdminMember[]; whatsapp?: WhatsAppStatus }
 export interface Invitation { url: string; expiresAt: number }
 export interface SupportAccess extends Omit<Session, 'businessRole'> { id: string; expiresAt: number }
 export interface Branding { color: string | null; hasLogo: boolean; version: number }

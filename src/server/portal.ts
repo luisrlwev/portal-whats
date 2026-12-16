@@ -11,6 +11,7 @@ import { AccountError, businessSuspendedMessage, normalizeEmail, sessionLength }
 import { blankKnowledge, openStore } from './store.ts';
 import { createWhatsApp, HttpError, matchesSecret, validSignature, wantsPerson } from './whatsapp.ts';
 import { createMetaClient, decryptToken, encryptToken, isMetaId } from './meta.ts';
+import { whatsappStatus } from './whatsapp-connections.ts';
 import { assistantHandoff, createAssistant } from './assistant.ts';
 import { faqAttachmentId, faqAttachmentMaxBytes, faqAttachmentPath } from '../faq-attachment.ts';
 import { faqFileType } from './faq-files.ts';
@@ -150,6 +151,18 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
   const assistant = config.ai ? createAssistant(config.ai, config.origin, store.assistantUsage, fetcher) : undefined;
   const signup = config.meta?.signup;
   const meta = config.meta && signup ? createMetaClient({ ...config.meta, signup }, fetcher) : undefined;
+  async function refreshWhatsAppHealth(businessId?: string) {
+    if (!signup || !meta) return;
+    const due = await store.whatsappConnections.due(businessId);
+    await Promise.all(due.map(async connection => {
+      if (!await store.whatsappConnections.claimHealthCheck(connection)) return;
+      let health;
+      try {
+        health = await meta.tokenHealth(decryptToken(connection.encryptedToken, signup.tokenKey, connection));
+      } catch { return; }
+      await store.whatsappConnections.recordHealth(connection, health);
+    }));
+  }
   async function rateLimit(req: IncomingMessage) {
     const forwarded = process.env.VERCEL === '1' ? req.headers['x-vercel-forwarded-for'] : undefined;
     const candidate = typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '';
@@ -276,7 +289,13 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         const actor = isTeamRoute && account.role === 'member' && account.owner ? { id: account.id, businessId: account.business_id } : undefined;
         if (isTeamRoute && !actor) throw new HttpError(403, 'Solo el dueño puede administrar el equipo.');
         const actionPath = pathname.slice((isTeamRoute ? '/api/team' : '/api/admin').length);
-        if (actionPath === '/businesses' && method === 'GET') return json(res, await store.accounts.listBusinesses(actor?.businessId));
+        if (actionPath === '/businesses' && method === 'GET') {
+          const businesses = await store.accounts.listBusinesses(actor?.businessId);
+          if (!isAdminRoute) return json(res, businesses);
+          await refreshWhatsAppHealth();
+          const statuses = await store.whatsappConnections.statuses();
+          return json(res, businesses.map(business => ({ ...business, whatsapp: statuses.get(business.id) ?? whatsappStatus() })));
+        }
         if (isAdminRoute && actionPath === '/assistant-usage' && method === 'GET') {
           return json(res, await store.assistantUsage.monthly(usageMonth(url.searchParams.get('month'))));
         }
@@ -353,23 +372,27 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
       const connection = connections.get(business.id);
       if (method === 'GET' && pathname === '/api/session') {
         const { name, displayPhone } = business;
-        return json(res, { name, email: account.email, displayPhone, demo: config.demo, connected: await isConnected(business.id), businessRole: account.role === 'member' && account.owner ? 'owner' : 'collaborator',
+        const owner = account.role === 'member' && account.owner;
+        const status = owner && signup ? whatsappStatus(await store.whatsappConnections.read(businessId)) : null;
+        return json(res, { name, email: account.email, displayPhone, demo: config.demo, connected: await isConnected(business.id), businessRole: owner ? 'owner' : 'collaborator',
+          ...(status && { whatsappStatus: status.status }),
           ...(assistant && { assistantEnabled: await store.assistantJobs.enabled(business.id) }) });
       }
       if (pathname.startsWith('/api/whatsapp/connection')) {
         if (account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede conectar WhatsApp.');
         const actor = { id: account.id, businessId, sessionToken: token };
         if (pathname === '/api/whatsapp/connection' && method === 'GET') {
-          const saved = signup && await store.whatsappConnections.read(businessId);
+          await refreshWhatsAppHealth(businessId);
           return json(res, {
-            status: saved ? (saved.subscribed ? 'connected' : 'pending') : 'disconnected',
-            displayPhone: saved?.displayPhone ?? '',
+            ...((await store.whatsappConnections.statuses(businessId)).get(businessId) ?? whatsappStatus()),
             sdk: signup && config.meta ? { appId: signup.appId, configurationId: signup.configurationId, graphVersion: config.meta.graphVersion } : null,
           });
         }
         if (!meta || !signup) throw new HttpError(503, 'La conexión con Meta aún no está habilitada.');
         if (pathname === '/api/whatsapp/connection/start' && method === 'POST') {
-          return json(res, { attempt: await store.whatsappConnections.start(actor) });
+          const { reconnect } = objectFields(parseJson(await rawBody(req, 2_000)));
+          if (reconnect !== undefined && typeof reconnect !== 'boolean') throw new HttpError(400, 'Revisa el tipo de conexión.');
+          return json(res, { attempt: await store.whatsappConnections.start(actor, reconnect === true) });
         }
         if (pathname === '/api/whatsapp/connection/finish' && method === 'POST') {
           const { attempt, code, wabaId, phoneId } = objectFields(parseJson(await rawBody(req, 8000)));
@@ -377,21 +400,36 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
               !/^[A-Za-z0-9._~-]{10,4096}$/.test(code) || !isMetaId(wabaId) || !isMetaId(phoneId)) {
             throw new HttpError(400, 'Meta no devolvió los datos completos de la conexión.');
           }
-          await store.whatsappConnections.claim(actor, attempt);
+          const previous = await store.whatsappConnections.claim(actor, attempt);
+          if (previous && (previous.phoneId !== phoneId || previous.wabaId !== wabaId)) {
+            throw new HttpError(409, 'Selecciona el mismo número y la misma cuenta de WhatsApp que ya están vinculados al negocio.');
+          }
           const asset = { wabaId, phoneId };
           const authorized = await meta.authorize(code, asset);
+          const health = await meta.tokenHealth(authorized.token).catch(() => null);
+          if (health && (!health.valid || (health.expiresAt && health.expiresAt <= Date.now()))) {
+            throw new HttpError(422, 'Meta devolvió una autorización sin vigencia. Intenta autorizar el número de nuevo.');
+          }
           const encryptedToken = encryptToken(authorized.token, signup.tokenKey, { businessId, ...asset });
-          await store.whatsappConnections.save(actor, { ...asset, displayPhone: authorized.displayPhone, encryptedToken });
+          if (previous) {
+            await meta.subscribe(wabaId, authorized.token);
+            await store.whatsappConnections.save(actor, { ...asset, displayPhone: authorized.displayPhone, encryptedToken }, health, previous);
+            return json(res, (await store.whatsappConnections.statuses(businessId)).get(businessId));
+          }
+          await store.whatsappConnections.save(actor, { ...asset, displayPhone: authorized.displayPhone, encryptedToken }, health);
         } else if (pathname !== '/api/whatsapp/connection/retry' || method !== 'POST') {
           throw new HttpError(404, 'Ruta no encontrada.');
         }
         const saved = await store.whatsappConnections.read(businessId);
         if (!saved) throw new HttpError(404, 'El negocio aún no ha autorizado un número.');
+        if (saved.offboarded || saved.tokenInvalid || whatsappStatus(saved).status === 'expired') {
+          throw new HttpError(409, 'Vuelve a autorizar el mismo número en Meta para terminar la conexión.');
+        }
         if (!saved.subscribed) {
           await meta.subscribe(saved.wabaId, decryptToken(saved.encryptedToken, signup.tokenKey, saved));
           if (!await store.whatsappConnections.markSubscribed(saved)) throw new HttpError(409, 'La conexión cambió. Vuelve a cargar la página.');
         }
-        return json(res, { status: 'connected', displayPhone: saved.displayPhone });
+        return json(res, (await store.whatsappConnections.statuses(businessId)).get(businessId));
       }
       if (method === 'GET' && pathname === '/api/branding/logo') {
         const logo = await store.readLogo(business.id);
@@ -496,7 +534,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
   async function isConnected(businessId: string) {
     const connection = connections.get(businessId);
     if (connection && (config.demo || (connection.token && config.meta))) return true;
-    return Boolean(signup && (await store.whatsappConnections.read(businessId))?.subscribed);
+    return Boolean(signup && await store.whatsappConnections.connected(businessId));
   }
   return { handle, close: store.close };
 }

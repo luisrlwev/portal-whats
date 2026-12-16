@@ -4,6 +4,7 @@ import { ApiError, errorMessage, request, wasAborted } from '../client/api.ts';
 import { knowledgeBusinessNameLimit } from '../types.ts';
 import type { AdminBusiness, AdminMember, AdminSession, Invitation, SupportAccess } from '../types.ts';
 import { AssistantUsage } from './AssistantUsage.tsx';
+import { WhatsAppConnectionStatus, whatsAppWarnings } from './WhatsAppConnectionStatus.tsx';
 
 interface Props { session: AdminSession; onEnd: (message: string) => void; onSupport: (access: SupportAccess) => void }
 
@@ -48,6 +49,7 @@ export function TeamManagement({ onExpired, onSupport }: { onExpired: (message: 
   const [businesses, setBusinesses] = useState<AdminBusiness[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [refreshingWhatsApp, setRefreshingWhatsApp] = useState(false);
   const [error, setError] = useState('');
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [copyStatus, setCopyStatus] = useState('');
@@ -143,6 +145,18 @@ export function TeamManagement({ onExpired, onSupport }: { onExpired: (message: 
     finally { setBusy(false); }
   }
 
+  async function refreshWhatsApp() {
+    if (busy) return;
+    setBusy(true);
+    setRefreshingWhatsApp(true);
+    setError('');
+    try { setBusinesses(await request<AdminBusiness[]>('/admin/businesses')); }
+    catch (failure) { report(failure); }
+    finally { setRefreshingWhatsApp(false); setBusy(false); }
+  }
+
+  const whatsAppAlerts = businesses.filter(business => business.whatsapp && whatsAppWarnings[business.whatsapp.status]).length;
+
   return <>
       {error && <p className="error notice" role="alert">{error}</p>}
       <div className="admin-forms">
@@ -169,7 +183,14 @@ export function TeamManagement({ onExpired, onSupport }: { onExpired: (message: 
         <div><button type="button" className="secondary" onClick={() => void copy()}>Copiar enlace</button> <span role="status">{copyStatus}</span></div>
       </section>}
       <section className="admin-card admin-invitation" aria-label={onSupport ? 'Negocios registrados' : 'Usuarios del negocio'}>
-        <h2>{onSupport ? 'Negocios registrados' : 'Usuarios del negocio'}</h2>
+        <div className="admin-business-header">
+          <h2>{onSupport ? 'Negocios registrados' : 'Usuarios del negocio'}</h2>
+          {onSupport && loaded && businesses.length > 0 && <button className="secondary" type="button" disabled={busy || refreshingWhatsApp}
+            onClick={() => void refreshWhatsApp()}>{refreshingWhatsApp ? 'Consultando WhatsApp…' : 'Actualizar estado de WhatsApp'}</button>}
+        </div>
+        {onSupport && whatsAppAlerts > 0 && <p className="warning notice" role="status">
+          {whatsAppAlerts === 1 ? 'Un negocio tiene' : `${whatsAppAlerts} negocios tienen`} una autorización de WhatsApp que requiere atención.
+        </p>}
         {accessStatus && <p role="status">{accessStatus}</p>}
         {!loaded ? <p>{error ? 'No se pudo cargar la lista.' : 'Cargando lista…'}</p> : !businesses.length ? <p>Aún no hay negocios registrados.</p> :
           <ul className="admin-directory">{businesses.map(business => <li key={business.id}>
@@ -183,6 +204,7 @@ export function TeamManagement({ onExpired, onSupport }: { onExpired: (message: 
                 <button className="secondary" type="button" disabled={busy} onClick={() => void openSupport(business.id)} aria-label={`Abrir soporte para ${business.name}`}>Abrir soporte</button>
               </div>}
             </div>
+            {onSupport && business.whatsapp && <WhatsAppConnectionStatus connection={business.whatsapp} />}
             {business.members.length ? <ul>{business.members.map(member => <li key={member.id}>
               <div className="admin-member-email"><span>{member.email}</span><span>{member.businessRole === 'owner' ? 'Dueño' : 'Colaborador'}</span>
                 <span className={`pill ${member.active ? 'manual' : 'demo'}`}>{member.suspended ? 'Suspendido' : member.active ? 'Activo' : 'Invitado'}</span></div>

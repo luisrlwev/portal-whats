@@ -3,13 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { errorMessage, request, wasAborted } from '../client/api.ts';
 import { loadFacebook } from '../client/facebook-sdk.ts';
 import type { FacebookConfig } from '../client/facebook-sdk.ts';
+import { WhatsAppConnectionStatus } from '../components/WhatsAppConnectionStatus.tsx';
+import type { WhatsAppStatus } from '../types.ts';
 
-interface Connection {
-  status: 'connected' | 'pending' | 'disconnected';
-  displayPhone: string;
+interface Connection extends WhatsAppStatus {
   sdk: FacebookConfig | null;
 }
-type ConnectionResult = Pick<Connection, 'status' | 'displayPhone'>;
 type Phase = 'preparing' | 'authorizing' | 'finishing';
 const path = '/whatsapp/connection';
 const metaOrigins = new Set(['https://www.facebook.com', 'https://web.facebook.com', 'https://business.facebook.com', 'https://m.facebook.com']);
@@ -20,7 +19,7 @@ export default function ConnectWhatsApp() {
   const [loading, setLoading] = useState(true);
   const [phase, setPhase] = useState<Phase | null>(null);
   const [error, setError] = useState('');
-  const [prepared, setPrepared] = useState<{ sdk: Awaited<ReturnType<typeof loadFacebook>>; attempt: string } | null>(null);
+  const [prepared, setPrepared] = useState<{ sdk: Awaited<ReturnType<typeof loadFacebook>>; attempt: string; reconnect: boolean } | null>(null);
   const cleanup = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -38,8 +37,9 @@ export default function ConnectWhatsApp() {
     setError('');
     try {
       const sdk = await loadFacebook(connection.sdk);
-      const { attempt } = await request<{ attempt: string }>(`${path}/start`, 'POST', undefined, AbortSignal.timeout(20_000));
-      setPrepared({ sdk, attempt });
+      const reconnect = connection.status !== 'disconnected';
+      const { attempt } = await request<{ attempt: string }>(`${path}/start`, 'POST', { reconnect }, AbortSignal.timeout(20_000));
+      setPrepared({ sdk, attempt, reconnect });
     } catch (failure) { setError(errorMessage(failure)); }
     finally { setPhase(null); }
   }
@@ -48,16 +48,13 @@ export default function ConnectWhatsApp() {
     setPhase('finishing');
     setError('');
     try {
-      const result = await request<ConnectionResult>(`${path}/${step}`, 'POST', input, AbortSignal.timeout(65_000));
+      const result = await request<WhatsAppStatus>(`${path}/${step}`, 'POST', input, AbortSignal.timeout(65_000));
       setConnection(current => current && { ...current, ...result });
     } catch (failure) {
       setError(errorMessage(failure));
       // The encrypted authorization can already be saved if only webhook subscription failed.
       const current = await request<Connection>(path, 'GET', undefined, AbortSignal.timeout(12_000)).catch(() => null);
-      if (current) {
-        setConnection(current);
-        if (current.status === 'connected') setError('');
-      }
+      if (current) setConnection(current);
     } finally { setPhase(null); }
   }
 
@@ -92,11 +89,13 @@ export default function ConnectWhatsApp() {
       try { message = typeof event.data === 'string' ? JSON.parse(event.data) : event.data; }
       catch { return; }
       if (message?.type !== 'WA_EMBEDDED_SIGNUP') return;
-      if (message.event === 'FINISH') return end('Selecciona en Meta la opción para conectar el número que ya usas en WhatsApp Business.');
+      if (message.event === 'FINISH' && !prepared?.reconnect) return end('Selecciona en Meta la opción para conectar el número que ya usas en WhatsApp Business.');
       if (message.event === 'CANCEL' || message.event === 'ERROR') return end('La conexión no se completó en Meta.');
-      if (message.event !== 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING') return;
+      if (message.event !== 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING' && message.event !== 'FINISH') return;
       const data = message.data;
-      const wabaId = Array.isArray(data?.messaging_account_ids) && data.messaging_account_ids.length === 1 ? data.messaging_account_ids[0] : undefined;
+      const wabaId = Array.isArray(data?.messaging_account_ids)
+        ? (data.messaging_account_ids.length === 1 ? data.messaging_account_ids[0] : undefined)
+        : data?.waba_id;
       if (typeof wabaId !== 'string' || typeof data?.phone_number_id !== 'string') return end('Selecciona un solo número de WhatsApp Business.');
       asset = { wabaId, phoneId: data.phone_number_id };
       finish();
@@ -115,31 +114,29 @@ export default function ConnectWhatsApp() {
     } catch { end('No se pudo abrir la ventana de Meta.'); }
   }
 
-  return <><Head><title>Conectar WhatsApp | Portal WhatsApp</title></Head>
+  const canRetry = connection && !connection.subscribed && (connection.status === 'pending' || connection.status === 'expiring');
+  return <><Head><title>Conexión de WhatsApp | Portal WhatsApp</title></Head>
     <main className="invitation-shell"><section className="login-card">
-      <h1>Conectar WhatsApp</h1>
+      <h1>Conexión de WhatsApp</h1>
       <div className="invitation-result">
         {loading && <p role="status">Consultando conexión…</p>}
-        {connection?.status === 'connected' && <>
-          <p role="status">{connection.displayPhone} está vinculado al portal.</p>
-          <p>Envía un mensaje de prueba desde otro número. Podrás responder en la bandeja o desde WhatsApp Business.</p>
-        </>}
-        {connection?.status === 'pending' && <>
-          <p>Meta autorizó {connection.displayPhone}. Completa la conexión para recibir mensajes.</p>
-          <button type="button" className="primary" disabled={Boolean(phase)} onClick={() => void complete('retry')}>
-            {phase ? phaseLabels[phase] : 'Completar conexión'}
+        {connection && <WhatsAppConnectionStatus connection={connection} />}
+        {canRetry && connection.sdk && <>
+          <p>Completa la suscripción para recibir mensajes en la bandeja.</p>
+          <button type="button" className="secondary" disabled={Boolean(phase) || Boolean(prepared)} onClick={() => void complete('retry')}>
+            Completar conexión
           </button>
         </>}
-        {connection?.status === 'disconnected' && (connection.sdk ? <>
-          <p>Vincula el número que ya usas en WhatsApp Business. Podrás seguir atendiendo desde el celular.</p>
-          <p>Para el piloto, elige omitir el historial si Meta te ofrece compartirlo. La bandeja mostrará los mensajes nuevos.</p>
+        {connection && (connection.sdk ? <>
+          {connection.status === 'disconnected' ? <>
+            <p>Vincula el número que ya usas en WhatsApp Business. Podrás seguir atendiendo desde el celular.</p>
+            <p>Si Meta te ofrece compartir el historial, puedes omitirlo. La bandeja mostrará los mensajes nuevos.</p>
+          </> : <p>Para renovar la autorización, selecciona en Meta la misma cuenta y el mismo número. Las conversaciones de tu bandeja se conservan.</p>}
           <button type="button" className="primary" disabled={Boolean(phase)} onClick={prepared ? launch : () => void prepare()}>
-            {phase ? phaseLabels[phase] : prepared ? 'Continuar con Meta' : 'Preparar conexión con Meta'}
+            {phase ? phaseLabels[phase] : prepared ? 'Continuar con Meta' : connection.status === 'disconnected' ? 'Preparar conexión con Meta' : 'Reconectar este número'}
           </button>
-          {phase === 'authorizing' && <>
-            <p role="status">Completa los pasos en la ventana de Meta. Si no apareció, revisa si tu navegador bloqueó las ventanas emergentes para este sitio.</p>
-            <button type="button" className="secondary" onClick={cancel}>Cancelar intento</button>
-          </>}
+          {phase === 'authorizing' && <p role="status">Completa los pasos en la ventana de Meta. Si no apareció, revisa si tu navegador bloqueó las ventanas emergentes para este sitio.</p>}
+          {prepared && <button type="button" className="secondary" onClick={cancel}>Cancelar intento</button>}
         </> : <p>La agencia aún tiene que habilitar la conexión con Meta.</p>)}
         {error && <p className="error" role="alert">{error}</p>}
         <a href="/">Volver al portal</a>

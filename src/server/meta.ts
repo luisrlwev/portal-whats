@@ -6,6 +6,7 @@ import type { MetaConfig } from './types.ts';
 export const isMetaId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 30 && !/\D/.test(value);
 
 export interface WhatsAppAsset { wabaId: string; phoneId: string }
+export interface TokenHealth { valid: boolean; expiresAt: number | null }
 interface ConnectionIdentity extends WhatsAppAsset { businessId: string }
 
 const tokenContext = ({ businessId, wabaId, phoneId }: ConnectionIdentity) => JSON.stringify([businessId, wabaId, phoneId]);
@@ -27,11 +28,11 @@ export function decryptToken(value: string, key: Buffer, connection: ConnectionI
 }
 
 export function createMetaClient(meta: MetaConfig & { signup: NonNullable<MetaConfig['signup']> }, fetcher: typeof fetch = fetch) {
-  async function graph(path: string, options: { token?: string; post?: boolean; params?: Record<string, string> } = {}) {
+  async function graph(path: string, options: { token?: string; post?: boolean; appToken?: boolean; params?: Record<string, string> } = {}) {
     const url = new URL(`https://graph.facebook.com/${meta.graphVersion}/${path}`);
     for (const [key, value] of Object.entries(options.params ?? {})) url.searchParams.set(key, value);
     const headers = options.token ? { authorization: `Bearer ${options.token}` } : undefined;
-    if (options.token) url.searchParams.set('appsecret_proof', createHmac('sha256', meta.appSecret).update(options.token).digest('hex'));
+    if (options.token && !options.appToken) url.searchParams.set('appsecret_proof', createHmac('sha256', meta.appSecret).update(options.token).digest('hex'));
     let payload: Record<string, unknown>;
     try {
       const response = await fetcher(url, { headers, method: options.post ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(7000) });
@@ -47,6 +48,19 @@ export function createMetaClient(meta: MetaConfig & { signup: NonNullable<MetaCo
   }
 
   return {
+    async tokenHealth(token: string): Promise<TokenHealth> {
+      const payload = await graph('debug_token', {
+        token: `${meta.signup.appId}|${meta.appSecret}`,
+        appToken: true,
+        params: { input_token: token },
+      });
+      const data = objectFields(payload.data);
+      if (typeof data.is_valid !== 'boolean') throw new AccountError(502, 'Meta no pudo confirmar la vigencia de la autorización.');
+      const times = [data.expires_at, data.data_access_expires_at].filter((value): value is number =>
+        typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 8_640_000_000_000);
+      const expiresAt = times.length ? Math.min(...times) * 1_000 : data.expires_at === 0 ? 0 : null;
+      return { valid: data.is_valid && data.app_id === meta.signup.appId, expiresAt };
+    },
     async authorize(code: string, asset: WhatsAppAsset) {
       const { access_token: token } = await graph('oauth/access_token', { params: { client_id: meta.signup.appId, client_secret: meta.appSecret, code } });
       if (typeof token !== 'string' || !/^[A-Za-z0-9._~-]{10,4096}$/.test(token)) throw new AccountError(502, 'Meta no entregó una autorización válida.');

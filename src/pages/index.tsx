@@ -2,7 +2,7 @@ import Head from 'next/head';
 import Image from 'next/image';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { Branding, PortalSession, Session, SupportAccess } from '../types.ts';
+import type { Branding, PortalSession, Session, SupportAccess, WhatsAppStatus } from '../types.ts';
 import { ApiError, errorMessage, request, wasAborted } from '../client/api.ts';
 import { Inbox } from '../components/Inbox.tsx';
 import { KnowledgeEditor } from '../components/KnowledgeEditor.tsx';
@@ -11,6 +11,7 @@ import { BrandingSettings } from '../components/BrandingSettings.tsx';
 import { AssistantPanel } from '../components/AssistantPanel.tsx';
 import { AssistantUsage } from '../components/AssistantUsage.tsx';
 import { PrivacyLinks } from '../components/PrivacyPage.tsx';
+import { whatsAppWarnings } from '../components/WhatsAppConnectionStatus.tsx';
 import { getPrivacyAvailability } from '../server/privacy.ts';
 
 export const getStaticProps = getPrivacyAvailability;
@@ -90,12 +91,22 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
   const [branding, setBranding] = useState<Branding | null>(null);
   const [loadingBranding, setLoadingBranding] = useState(true);
   const [brandingReload, setBrandingReload] = useState(0);
+  const [whatsappStatus, setWhatsAppStatus] = useState(session.whatsappStatus);
   const portal = useRef<HTMLDivElement>(null);
   const inbox = page === 'inbox';
   const owner = 'businessRole' in session && session.businessRole === 'owner';
   const support = 'id' in session ? session : null;
   const scope = support ? `/admin/support/${support.id}` : '';
   const expiresAt = support?.expiresAt;
+  const whatsAppWarning = owner && whatsappStatus ? whatsAppWarnings[whatsappStatus] : undefined;
+
+  useEffect(() => {
+    if (!owner || session.demo) return;
+    const controller = new AbortController();
+    request<WhatsAppStatus>('/whatsapp/connection', 'GET', undefined, controller.signal)
+      .then(connection => setWhatsAppStatus(connection.status)).catch(() => undefined);
+    return () => controller.abort();
+  }, [owner, session.demo]);
 
   useEffect(() => {
     if (!expiresAt) return;
@@ -156,7 +167,7 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
         {owner && <button type="button" aria-current={page === 'team' ? 'page' : undefined} onClick={() => { setPage('team'); clearError(); }}>Equipo</button>}
         {owner && <button type="button" aria-current={page === 'branding' ? 'page' : undefined} onClick={() => { setPage('branding'); clearError(); }}>Personalización</button>}
         {owner && <button type="button" aria-current={page === 'usage' ? 'page' : undefined} onClick={() => { setPage('usage'); clearError(); }}>Uso de IA</button>}
-        {owner && !session.demo && <a className="sidebar-link" href="/conectar-whatsapp">Conectar WhatsApp</a>}
+        {owner && !session.demo && <a className="sidebar-link" href="/conectar-whatsapp">Conexión de WhatsApp</a>}
       </nav>
       <div className="sidebar-footer"><span>{session.email}</span><button type="button" disabled={loggingOut} onClick={() => void logout()}>{support ? 'Volver a administración' : 'Cerrar sesión'}</button></div>
     </aside>
@@ -168,7 +179,8 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
         <div className="header-pills">{support ? <span className="pill demo">Soporte · Solo lectura</span> : <span className="pill manual">{assistantEnabled ? 'Atención con IA' : 'Atención manual'}</span>}{session.demo && <span className="pill demo">Demo local</span>}</div>
       </div>
       {error && <p className="error notice" role="alert">{error}</p>}
-      {inbox && !session.connected && <p className="notice" role="status">WhatsApp está pendiente de conexión.</p>}
+      {whatsAppWarning && <p className="warning notice" role="status">{whatsAppWarning} <a href="/conectar-whatsapp">Revisar conexión</a></p>}
+      {inbox && !session.connected && !whatsAppWarning && <p className="notice" role="status">WhatsApp está pendiente de conexión.</p>}
       <Inbox visible={inbox} demo={session.demo && !support} scope={scope} report={report} clearError={clearError} />
       {showKnowledge && owner && <AssistantPanel visible={page === 'knowledge'} onEnabled={setAssistantEnabled} report={report} clearError={clearError} />}
       {showKnowledge && <KnowledgeEditor visible={page === 'knowledge'} scope={scope} mode={support ? 'read' : owner ? 'edit' : 'append'} report={report} clearError={clearError} />}

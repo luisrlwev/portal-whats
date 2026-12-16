@@ -69,6 +69,17 @@ export async function openStore(config: PortalConfig) {
       await exec(schema);
       await exec(accountSchema);
       await exec(whatsappConnectionSchema);
+      if (!await get("SELECT id FROM @portal_migrations WHERE id = 'whatsapp-authorization-v1'")) {
+        await exec(`
+          ALTER TABLE @whatsapp_connections ADD COLUMN token_expires_at BIGINT;
+          ALTER TABLE @whatsapp_connections ADD COLUMN token_check_after BIGINT NOT NULL DEFAULT 0;
+          ALTER TABLE @whatsapp_connections ADD COLUMN token_invalid INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE @whatsapp_connections ADD COLUMN offboarded INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE @whatsapp_connections ADD COLUMN last_offboard_at BIGINT NOT NULL DEFAULT 0;
+          ALTER TABLE @whatsapp_signup_attempts ADD COLUMN connection_version TEXT;
+        `);
+        await run("INSERT INTO @portal_migrations VALUES ('whatsapp-authorization-v1')");
+      }
       await exec(assistantSchema);
       await exec(assistantUsageSchema);
       await exec(faqFilesSchema);
