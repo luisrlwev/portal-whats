@@ -10,6 +10,10 @@ import { Administration, TeamManagement } from '../components/Administration.tsx
 import { BrandingSettings } from '../components/BrandingSettings.tsx';
 import { AssistantPanel } from '../components/AssistantPanel.tsx';
 import { AssistantUsage } from '../components/AssistantUsage.tsx';
+import { PrivacyLinks } from '../components/PrivacyPage.tsx';
+import { getPrivacyAvailability } from '../server/privacy.ts';
+
+export const getStaticProps = getPrivacyAvailability;
 
 function Brand() {
   return <div className="brand"><span className="brand-mark" aria-hidden="true">…</span> Portal WhatsApp</div>;
@@ -26,7 +30,9 @@ const demoAccounts = [
   { name: 'Taller Horizonte', email: 'taller@piloto.example', password: 'Taller-Piloto-2026!' },
 ];
 
-function Login({ demo, notice, onAttempt, onLogin }: { demo: boolean; notice: string; onAttempt: () => void; onLogin: (session: PortalSession) => void }) {
+function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
+  demo: boolean; notice: string; privacyAvailable: boolean; onAttempt: () => void; onLogin: (session: PortalSession) => void;
+}) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [interactive, setInteractive] = useState(false);
@@ -70,6 +76,7 @@ function Login({ demo, notice, onAttempt, onLogin }: { demo: boolean; notice: st
         {demoAccounts.map(account => <button key={account.email} className="secondary" type="button" disabled={busy}
           onClick={() => void login(account.email, account.password)}>{account.name}</button>)}
       </div></div>}
+      {privacyAvailable && <footer className="login-privacy"><PrivacyLinks /></footer>}
     </section>
   </main>;
 }
@@ -174,7 +181,7 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
   </div>;
 }
 
-export default function Home() {
+export default function Home({ privacyAvailable }: { privacyAvailable: boolean }) {
   const [demo, setDemo] = useState(false);
   const [session, setSession] = useState<PortalSession | null>(null);
   const [support, setSupport] = useState<SupportAccess | null>(null);
@@ -205,6 +212,7 @@ export default function Home() {
   return <><Head><title>Portal WhatsApp</title><meta name="viewport" content="width=device-width, initial-scale=1" /></Head>
     {workspace ? <Workspace key={support?.id ?? workspace.email} session={workspace} onEnd={endSession} onSupportEnd={endSupport} /> :
       session && 'role' in session ? <Administration key={session.email} session={session} onEnd={endSession} onSupport={setSupport} /> :
-      <Login demo={demo} notice={notice} onAttempt={() => { initialSession.current?.abort(); setNotice(''); }} onLogin={setSession} />}
+      <Login demo={demo} notice={notice} privacyAvailable={privacyAvailable}
+        onAttempt={() => { initialSession.current?.abort(); setNotice(''); }} onLogin={setSession} />}
   </>;
 }

@@ -2,8 +2,12 @@ import Head from 'next/head';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorMessage, request } from '../client/api.ts';
+import { PrivacyLinks } from '../components/PrivacyPage.tsx';
+import { getPrivacyAvailability } from '../server/privacy.ts';
 
-export default function InvitationPage() {
+export const getStaticProps = getPrivacyAvailability;
+
+export default function InvitationPage({ privacyAvailable }: { privacyAvailable: boolean }) {
   const [token, setToken] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [error, setError] = useState('');
@@ -42,6 +46,7 @@ export default function InvitationPage() {
           <button className="primary" disabled={busy}>Activar acceso</button>
           {error && <p className="error" role="alert">{error}</p>}
         </form> : <p className="error" role="alert">El enlace de invitación está incompleto. Pide uno nuevo.</p>}
+      {privacyAvailable && <footer className="login-privacy"><PrivacyLinks /></footer>}
     </section></main>
   </>;
 }

@@ -107,6 +107,13 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .message.out { justify-self: end; background: #d7eddf; border-radius: 11px 3px 11px 11px; }
 .message p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .text-link { color: #175847; text-decoration: underline; text-underline-offset: .13em; overflow-wrap: anywhere; }
+.privacy-page { display: grid; gap: 1rem; max-width: 52rem; margin-inline: auto; padding: clamp(1rem, 4vw, 2.5rem); }
+.privacy-card { border: 1px solid var(--line); border-radius: 16px; background: white; padding: clamp(1rem, 4vw, 2.25rem); }
+.privacy-card h1 + p, .privacy-card h2 { margin-top: 1.3rem; }
+.privacy-card h2 + p, .privacy-card p + p, .privacy-card li + li { margin-top: .45rem; }
+.privacy-card ol { padding-inline-start: 1.4rem; }
+.privacy-links { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.login-privacy { margin-top: 1rem; padding-top: .9rem; border-top: 1px solid var(--line); font-size: .9rem; }
 .message time { display: block; text-align: right; margin-top: .2rem; }
 .composer { padding: .7rem 1rem; border-top: 1px solid var(--line); background: white; }
 .reply-row { display: flex; align-items: flex-end; gap: .6rem; }

@@ -72,8 +72,22 @@ En **Uso de IA**, el dueño ve su negocio y el superadministrador puede comparar
 3. Despliega el portal y registra `https://portal-whats.vercel.app/api/whatsapp/webhook` como callback del objeto `whatsapp_business_account`, usando tu `META_VERIFY_TOKEN`. Activa los campos `messages`, `smb_message_echoes` y `account_update`. [Webhooks de Coexistencia](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-business-app-users)
 4. El dueño abre **Conectar WhatsApp**, elige en Meta el número que ya usa en WhatsApp Business y completa la autorización. Para este piloto de mensajes nuevos, omite compartir el historial cuando Meta te lo pregunte. Prueba enviando un mensaje al negocio desde otro número y respondiendo una vez desde el portal y otra desde el celular.
 
+### Pendientes antes de abrir a clientes
+
+- Validar Coexistencia con un número real en atención manual y grabar el recorrido de alta y mensajería para App Review. Completar la verificación de la agencia y obtener acceso avanzado a `whatsapp_business_management` y `whatsapp_business_messaging`. Probar la autorización con un dueño externo. Si se adopta un dominio definitivo, actualizar `PORTAL_ORIGIN`, los dominios y redireccionamientos de Meta y el callback del webhook. [Requisitos de Tech Provider](https://developers.facebook.com/documentation/business-messaging/whatsapp/solution-providers/get-started-for-tech-providers)
+- Crear una configuración de Embedded Signup con token de usuario del sistema de integración empresarial y caducidad **Nunca**, si Meta ofrece esa opción. Comprobar en el servidor la validez, los permisos y la fecha efectiva de caducidad del token emitido antes de usar la configuración con clientes. El cambio de configuración se aplica a autorizaciones nuevas. Los tokens de 60 días del piloto requieren reautorización para sustituirlos. [Tipos de token de Meta](https://developers.facebook.com/documentation/facebook-login/facebook-login-for-business#supported-access-tokens) · [Consulta de vigencia del token](https://developers.facebook.com/docs/graph-api/reference/debug_token/)
+- Agregar en el portal una opción para que el dueño vuelva a autorizar el mismo número y avisos por negocio cuando un token esté por vencer o pierda acceso. Validar que el nuevo token corresponda al negocio y número antes de sustituirlo, conservar el token anterior hasta confirmar la nueva autorización y preservar el historial y la base de conocimiento. Probar la reautorización y los mensajes en ambos sentidos antes de renovar las conexiones del piloto.
+
 La demo local permite probar la bandeja y responder con mensajes simulados.
 
 En un servidor propio, también puedes usar `PORTAL_DB_PATH` con una ruta SQLite persistente fuera de la carpeta pública. Ejecuta `npm.cmd run build`, inicia el portal con `npm.cmd start` y conecta su puerto de loopback desde un proxy HTTPS. Para cargar un archivo privado de variables, usa `node --env-file=RUTA_PRIVADA scripts/run-next.mjs --production`.
 
 La bandeja envía texto cuando el contacto escribió dentro de las últimas 24 horas. Los adjuntos entrantes aparecen por tipo. La base de conocimiento es una guía para el equipo que atiende manualmente. El estado **Sin confirmación** indica que el proveedor pudo recibir el envío y se resolverá si llega un estado de entrega.
+
+## Prioridades del portal
+
+1. **Privacidad y eliminación de datos.** Configurar `PORTAL_PRIVACY_RESPONSIBLE_NAME` y `PORTAL_PRIVACY_ADDRESS` en Production de Vercel con el nombre y domicilio aprobados para el aviso. El siguiente despliegue los muestra públicamente en `/privacidad`. Registrar esa ruta como política y `/eliminacion-de-datos` como URL de instrucciones en **Configuración de la app → Básica** de Meta. [Campos de Meta](https://developers.facebook.com/documentation/development/create-an-app/app-dashboard/basic-settings)
+2. **Estado y reconexión de WhatsApp.** Mostrar el estado del número, la actividad y la vigencia de la autorización por negocio. Permitir reautorizar el mismo número.
+3. **Demo guiada.** Probar la bandeja, la atención manual y el asistente con datos ficticios.
+4. **Bandeja de equipo.** Buscar conversaciones, asignarlas y dar seguimiento a su estado.
+5. **Control del gasto de IA.** Definir un presupuesto por negocio y avisar al dueño cuando se acerque al límite.
