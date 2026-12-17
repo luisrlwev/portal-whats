@@ -36,15 +36,19 @@ test('la clínica demo permite reservar y ver una cita sin credenciales externas
   const { data: inbox } = await request('/conversations', { cookie });
   const path = `/conversations/${inbox.conversations[0].id}`;
   const simulate = body => request(`${path}/simulate`, { cookie, method: 'POST', body: { body } });
+  const lastReply = async () => (await request(path, { cookie })).data.messages.at(-1).body;
+  await simulate('2');
+  assert.match(await lastReply(), /Para practicar con la agenda/);
   await simulate('Quiero agendar una cita');
-  const offered = (await request(path, { cookie })).data.messages.find(item => item.direction === 'out');
-  const option = offered.body.match(/CITA [A-F0-9]{6}-1/)[0];
-  await simulate(option);
+  const offered = await lastReply();
+  const [, secondTime] = offered.match(/^2\. (.+)$/m);
+  assert.match(offered, /Responde con el número/);
+  await simulate('2');
   const { data: agenda } = await request('/agenda', { cookie });
   assert.equal(agenda.appointments.length, 1);
   assert.equal(agenda.appointments[0].contactName, 'Lucía Demo');
   assert.equal(agenda.appointments[0].confirmation, 'accepted');
-  assert.match((await request(path, { cookie })).data.messages.at(-1).body, /Tu cita está confirmada/);
+  assert.ok((await lastReply()).includes(`Tu cita está confirmada para el ${secondTime}`));
 });
 
 test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble reserva', async t => {
@@ -83,7 +87,7 @@ test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble rese
   const agenda = async cookie => (await request('/agenda', { cookie })).data;
   await write('settings', ownerA, settings);
   assert.equal((await agenda(ownerB)).settings.enabled, false);
-  await write('settings', ownerB, settings);
+  await write('settings', ownerB, { ...settings, closes: '09:30' });
   await write('settings', ownerA, { ...settings, timeZone: 'zona-no-válida' }, 400);
 
   const memberAddress = 'equipo@ejemplo.example';
@@ -107,25 +111,25 @@ test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble rese
   const phone1 = '12025550201';
   const phone2 = '12025550202';
   const sentTo = (business, phone) => deliveries.filter(item => item.businessId === business.id && item.phone === phone).at(-1)?.text;
-  const option = (business, phone) => {
-    const code = sentTo(business, phone)?.match(/CITA [A-F0-9]{6}-1/)?.[0];
-    assert.ok(code, JSON.stringify({ business: business.id, phone, deliveries }));
-    return code;
-  };
   const ask = (business, phone) => inbound(business, phone, 'Quiero una cita mañana');
   await webhook(ask(a, phone1), ask(a, phone2), ask(b, phone1));
-  const optionA = option(a, phone1);
-  const optionB = option(b, phone1);
+  assert.match(sentTo(a, phone1), /^1\. /m);
+  assert.match(sentTo(a, phone2), /^1\. /m);
+  assert.match(sentTo(b, phone1), /^1\. /m);
+  assert.doesNotMatch(sentTo(b, phone1), /^2\. /m);
   assert.equal((await agenda(ownerA)).appointments.length, 0);
-  const first = inbound(a, phone1, optionA);
-  await Promise.all([webhook(first), webhook(inbound(a, phone2, option(a, phone2)))]);
+  const first = inbound(a, phone1, '1');
+  await Promise.all([webhook(first), webhook(inbound(a, phone2, 'opción 1'))]);
   await webhook(first);
   const appointmentsA = (await agenda(ownerA)).appointments;
   assert.equal(appointmentsA.length, 1);
   assert.equal(deliveries.filter(item => item.businessId === 'a' && item.text.includes('Tu cita está confirmada')).length, 1);
   assert.ok(deliveries.some(item => item.businessId === 'a' && item.text.includes('Ese horario ya no está disponible')));
   assert.equal((await agenda(ownerB)).appointments.length, 0);
-  await webhook(inbound(b, phone1, optionB));
+  await webhook(inbound(b, phone1, '2'));
+  assert.match(sentTo(b, phone1), /Esa opción no aparece en la lista/);
+  assert.equal((await agenda(ownerB)).appointments.length, 0);
+  await webhook(inbound(b, phone1, 'La opción 1'));
   const [appointmentB] = (await agenda(ownerB)).appointments;
   assert.equal(appointmentB.startsAt, appointmentsA[0].startsAt);
   assert.equal(appointmentB.confirmation, 'accepted');

@@ -21,7 +21,7 @@ import type { AssistantJob } from './assistant-jobs.ts';
 import { faqAttachmentId, faqAttachmentMaxBytes, faqAttachmentPath } from '../faq-attachment.ts';
 import { faqFileType } from './faq-files.ts';
 import { defaultAgenda, demoClinic } from '../agenda.ts';
-import { agendaChoice, agendaDate, agendaSettingsInput, agendaToday } from './agenda.ts';
+import { agendaDate, agendaSettingsInput, agendaToday } from './agenda.ts';
 import type { AgendaAction } from './agenda.ts';
 
 const cookieName = 'portal_whats_session';
@@ -205,7 +205,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
       const handoff = audioNotes.some(note => note.body && wantsPerson(note.body)) ||
         (message.kind === 'audio' && wantsPerson(question));
       const settings = await store.agenda.settings(businessId);
-      let action: AgendaAction | null = settings.enabled && !handoff ? agendaChoice(question) : null;
+      let action: AgendaAction | null = settings.enabled && !handoff ? await store.agenda.choice(job, question) : null;
       if (demoBooking && settings.enabled && !handoff && /\b(?:agendar|reservar|programar)\s+(?:una?\s+)?cita\b/i.test(question)) {
         action = { type: 'offer' };
       }

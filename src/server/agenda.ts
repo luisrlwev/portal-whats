@@ -32,6 +32,7 @@ export const agendaSchema = `
 const day = 86_400_000;
 const minute = 60_000;
 const horizon = 14;
+const offerLifetime = 15 * minute;
 type Owner = { businessId: string; id: string };
 type Slot = { startsAt: number; endsAt: number };
 type Reservation = Slot & { timeZone: string };
@@ -135,6 +136,11 @@ const dateLabel = (at: number, timeZone: string) => new Intl.DateTimeFormat('es-
 const confirmation = (slot: Reservation) =>
   reply(`Tu cita está confirmada para el ${dateLabel(slot.startsAt, slot.timeZone)} (hora local de la clínica).`);
 
+function offerMessage(slots: Slot[], timeZone: string) {
+  const choices = slots.map((slot, index) => `${index + 1}. ${dateLabel(slot.startsAt, timeZone)}`);
+  return `Tengo estos horarios para tu cita:\n${choices.join('\n')}\n\nResponde con el número del horario que prefieres.`;
+}
+
 async function offer(tx: Queries, job: AssistantJob, settings: AgendaSettings, now: number, preferredDate?: string | null) {
   const slots = await availableSlots(tx, job.businessId, settings, now, preferredDate);
   if (!slots.length) {
@@ -145,21 +151,27 @@ async function offer(tx: Queries, job: AssistantJob, settings: AgendaSettings, n
   const code = randomBytes(3).toString('hex').toUpperCase();
   await tx.run(`INSERT INTO @agenda_offers (business_id, conversation_id, code, slots, expires_at) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (business_id, conversation_id) DO UPDATE SET code = excluded.code, slots = excluded.slots, expires_at = excluded.expires_at`,
-  job.businessId, job.conversationId, code, JSON.stringify(slots), now + 15 * minute);
-  const choices = slots.map((slot, index) => `CITA ${code}-${index + 1} · ${dateLabel(slot.startsAt, settings.timeZone)}`);
-  return reply(`Tengo estos horarios para tu cita:\n${choices.join('\n')}\n\nResponde con el código completo de la opción que quieres reservar.`);
+  job.businessId, job.conversationId, code, JSON.stringify(slots), now + offerLifetime);
+  return reply(offerMessage(slots, settings.timeZone));
 }
 
 export type AgendaAction = { type: 'offer'; date?: string | null } | { type: 'choose'; code: string; option: number };
 
-export function agendaChoice(text: string): AgendaAction | null {
-  const choice = /^CITA\s+([A-F0-9]{6})-([1-3])[.!]?$/i.exec(text);
-  return choice ? { type: 'choose', code: choice[1].toUpperCase(), option: Number(choice[2]) } : null;
-}
-
 export function agenda(db: Database) {
   return {
     settings: (businessId: string) => read(db, businessId),
+    async choice(job: AssistantJob, text: string): Promise<AgendaAction | null> {
+      const legacy = /^CITA\s+([A-F0-9]{6})-([1-3])[.!]?$/i.exec(text);
+      if (legacy) return { type: 'choose', code: legacy[1].toUpperCase(), option: Number(legacy[2]) };
+      const number = /^(?:(?:la\s+)?opci[oó]n\s+)?([1-3])[.!]?$/i.exec(text);
+      if (!number) return null;
+
+      // WhatsApp timestamps are in seconds. Ignore choices sent before this list was created.
+      const offer = await db.get<{ code: string }>(`SELECT code FROM @agenda_offers
+        WHERE business_id = ? AND conversation_id = ? AND expires_at < ?`,
+      job.businessId, job.conversationId, job.inboundAt + offerLifetime + 1000);
+      return offer ? { type: 'choose', code: offer.code, option: Number(number[1]) } : null;
+    },
     async report(businessId: string): Promise<AgendaReport> {
       const settings = await read(db, businessId);
       const appointments = await db.all<Appointment>(`
@@ -206,9 +218,12 @@ export function agenda(db: Database) {
       if (action.type === 'offer') return offer(tx, job, settings, now, action.date);
       const choice = await tx.get<{ code: string; slots: string; expires: number }>(`SELECT code, slots, expires_at AS expires
         FROM @agenda_offers WHERE business_id = ? AND conversation_id = ?`, businessId, conversationId);
-      const slot = choice && (JSON.parse(choice.slots) as Slot[])[action.option - 1];
+      const validOffer = choice && choice.code === action.code && choice.expires > now;
+      const slots = validOffer ? JSON.parse(choice.slots) as Slot[] : [];
+      const slot = slots[action.option - 1];
+      if (validOffer && !slot) return reply(`Esa opción no aparece en la lista. ${offerMessage(slots, settings.timeZone)}`);
       const format = datesIn(settings.timeZone);
-      if (!choice || !slot || choice.code !== action.code || choice.expires <= now || slot.startsAt <= now || !matchesHours(settings, format, slot) ||
+      if (!slot || slot.startsAt <= now || !matchesHours(settings, format, slot) ||
           await tx.get('SELECT 1 FROM @agenda_closed_dates WHERE business_id = ? AND local_date = ?', businessId, localParts(format, slot.startsAt).date) ||
           await tx.get(`SELECT 1 FROM @agenda_appointments WHERE business_id = ? AND cancelled_at IS NULL
             AND starts_at < ? AND ends_at > ? LIMIT 1`, businessId, slot.endsAt, slot.startsAt)) {

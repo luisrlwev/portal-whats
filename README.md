@@ -16,7 +16,7 @@ Desde `C:\xampp\htdocs\portal-whats`, ejecuta `npm.cmd ci` y luego `npm.cmd run 
 - Usa **Simular mensaje** para recibir un texto de ejemplo. El texto «Hola, ¿puedo hablar con una persona?» crea un pendiente en **Piden atención**.
 - Abre **Base de conocimiento** para consultar la guía del equipo, editar información y guardar preguntas frecuentes.
 - Cierra sesión para ingresar al otro negocio. El contacto de ejemplo Mariana aparece en ambas bandejas con conversaciones independientes.
-- Para probar la agenda, entra a **Clínica Dental Demo** y abre el chat de Lucía. Usa **Simular mensaje** con «Quiero agendar una cita» y vuelve a simular un mensaje con uno de los códigos ofrecidos. La reserva aparece en **Agenda**. En esta clínica de prueba se simulan tanto la solicitud como el envío de WhatsApp, con datos ficticios.
+- Para probar la agenda, entra a **Clínica Dental Demo** y abre el chat de Lucía. Usa **Simular mensaje** con «Quiero agendar una cita» y vuelve a simular un mensaje con el número del horario que prefieras. La reserva aparece en **Agenda**. En esta clínica de prueba se simulan tanto la solicitud como el envío de WhatsApp, con datos ficticios.
 
 `npm.cmd run typecheck` comprueba TypeScript y `npm.cmd run build` genera la compilación de producción. `npm.cmd test` verifica el recorrido desde la API con eventos firmados y un proveedor simulado. Comprueba separación de accesos e historial, envío desde cada conexión, separación de las guías, manejo de reintentos y estados de entrega, identificación de contactos y cierre de pendientes.
 
@@ -109,7 +109,7 @@ Cada conversación puede quedar **Abierta**, **En seguimiento** o **Resuelta**. 
 
 El dueño entra a **Agenda → Disponibilidad** y define los días de atención, el horario, la duración de la cita y la zona horaria. Puede bloquear fechas y activar las reservas por WhatsApp. Esta primera versión usa un horario y una agenda por negocio. El equipo puede consultar las próximas citas.
 
-Con WhatsApp conectado y la atención automática activa, el asistente interpreta las solicitudes de cita y consulta la agenda del negocio. Ofrece hasta tres horarios en los próximos 14 días. Cada oferta tiene un código y vence en 15 minutos. Al recibir el código, el portal verifica la disponibilidad y guarda la cita y su confirmación en una sola transacción. Si otro contacto ya reservó, ofrece opciones nuevas. El portal limita el piloto a una cita futura activa por conversación.
+Con WhatsApp conectado y la atención automática activa, el asistente interpreta las solicitudes de cita y consulta la agenda del negocio. Ofrece hasta tres horarios numerados en los próximos 14 días. El paciente puede responder «1», «2» o «3» según la lista de su conversación, que vence en 15 minutos. Al recibir el número, el portal verifica la disponibilidad y guarda la cita y su confirmación en una sola transacción. Si otro contacto ya reservó, ofrece opciones nuevas. El portal limita el piloto a una cita futura activa por conversación.
 
 **Agenda** muestra el estado del envío de la confirmación. El dueño puede cancelar una cita y liberar el horario. Los cambios que el equipo gestione desde la agenda se comunican al paciente desde **Conversaciones**. La agenda se guarda en la base de datos del portal.
 
