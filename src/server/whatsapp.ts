@@ -4,7 +4,7 @@ import { wantsPerson } from '../whatsapp-handoff.ts';
 import type { openStore } from './store.ts';
 import type { Queries } from './database.ts';
 import { objectFields } from './types.ts';
-import type { Business, ConversationRow, MessageRow, PortalConfig } from './types.ts';
+import type { Business, ConversationRow, MessageRow, MetaConfig, PortalConfig } from './types.ts';
 import { businessSuspendedMessage, findBusinessSuspension } from './accounts.ts';
 import { decryptToken, isMetaId } from './meta.ts';
 import type { AssistantJob } from './assistant-jobs.ts';
@@ -12,6 +12,7 @@ import { inboxSearch, inboxWorkColumns, inboxWorkJoin, withConversationWork } fr
 import type { InboxWorkRow } from './inbox-work.ts';
 import { downloadWhatsAppAudio } from './whatsapp-audio.ts';
 import { demoClinic } from '../agenda.ts';
+import type { DigestAttempt, DigestResult } from './agenda-digest.ts';
 
 const replyWindow = 24 * 60 * 60 * 1000;
 const confirmed = ['accepted', 'sent', 'delivered', 'read'];
@@ -57,8 +58,47 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
   async function credentials(query: Queries, business: Pick<Business, 'id' | 'token' | 'phoneId'>) {
     const signup = config.meta?.signup;
     const saved = signup && await store.whatsappConnections.readForSend(query, business.id);
-    return signup && saved ? { phoneId: saved.phoneId, token: decryptToken(saved.encryptedToken, signup.tokenKey, saved) } :
-      { phoneId: business.phoneId, token: business.token };
+    return signup && saved ? { phoneId: saved.phoneId, token: decryptToken(saved.encryptedToken, signup.tokenKey, saved), displayPhone: saved.displayPhone } :
+      { phoneId: business.phoneId, token: business.token, displayPhone: configuredByBusiness.get(business.id)?.displayPhone ?? '' };
+  }
+  function postMessage(meta: MetaConfig, phoneId: string, token: string, payload: object) {
+    const suffix = meta.signup ? `?appsecret_proof=${createHmac('sha256', meta.appSecret).update(token).digest('hex')}` : '';
+    return fetcher(`https://graph.facebook.com/${meta.graphVersion}/${phoneId}/messages${suffix}`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000),
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', ...payload }),
+    });
+  }
+
+  async function sendAgendaDigest(businessId: string, attempt: DigestAttempt): Promise<DigestResult> {
+    if (config.demo || !config.meta) return { status: 'failed', reason: 'WhatsApp no está configurado.' };
+    try {
+      const { phoneId, token, displayPhone } = await credentials(store, configuredByBusiness.get(businessId) ?? { id: businessId, phoneId: '' });
+      if (!token || !phoneId) return { status: 'failed', reason: 'Conecta o vuelve a autorizar el WhatsApp del negocio.' };
+      if (attempt.recipient === displayPhone.replace(/\D/g, '')) {
+        return { status: 'failed', reason: 'El número de destino coincide con el WhatsApp del negocio.' };
+      }
+      const response = await postMessage(config.meta, phoneId, token, {
+        to: attempt.recipient,
+        type: 'template',
+        template: { name: attempt.templateName, language: { code: attempt.language }, components: [
+          { type: 'body', parameters: attempt.values.map(text => ({ type: 'text', text })) },
+        ] },
+        biz_opaque_callback_data: attempt.id,
+      });
+      if (response.status === 429) return { status: 'retry', reason: 'Meta limitó temporalmente el envío.' };
+      const body = await response.json().catch(() => null);
+      const providerId = shortText(body?.messages?.[0]?.id, 256);
+      if (response.ok && providerId) return { status: 'accepted', providerId };
+      if (response.status >= 400 && response.status < 500) {
+        const code = objectFields(objectFields(body).error).code;
+        return { status: 'failed', reason: typeof code === 'number' && Number.isSafeInteger(code)
+          ? `Meta rechazó el envío. Código ${code}.` : 'Meta rechazó el envío.' };
+      }
+    } catch {
+      // Meta may have accepted the request before the connection timed out.
+    }
+    return { status: 'unknown', reason: 'Meta aún no confirmó el envío.' };
   }
   const findConversation = (query: Queries, businessId: string, id: string) =>
     query.get<ConversationRow>('SELECT * FROM @conversations WHERE business_id = ? AND id = ?', businessId, id);
@@ -99,6 +139,13 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
     const message = await query.get<MessageRow>("SELECT * FROM @messages WHERE business_id = ? AND provider_id = ? AND direction = 'out'", businessId, providerId) ??
       (typeof localId === 'string' && uuid.test(localId) ? await query.get<MessageRow>("SELECT * FROM @messages WHERE business_id = ? AND id = ? AND direction = 'out'", businessId, localId) : null);
     if (message) await recordStatus(query, message, status as SendStatus, providerId);
+    else {
+      const code = objectFields(entries(event.errors)[0]).code;
+      let reason: string | null = null;
+      if (status === 'failed') reason = typeof code === 'number' && Number.isSafeInteger(code)
+        ? `Meta rechazó el envío. Código ${code}.` : 'Meta reportó un fallo de entrega.';
+      await store.agendaDigests.recordStatus(query, businessId, providerId, typeof localId === 'string' && uuid.test(localId) ? localId : null, status, reason);
+    }
   }
 
   async function saveProviderMessage(query: Queries, businessId: string, input: unknown, profiles: Map<string, unknown>, direction: 'in' | 'out' = 'in') {
@@ -283,12 +330,8 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
       status = 'accepted';
     } else if (config.meta && token) {
       try {
-        const suffix = config.meta.signup ? `?appsecret_proof=${createHmac('sha256', config.meta.appSecret).update(token).digest('hex')}` : '';
-        const response = await fetcher(`https://graph.facebook.com/${config.meta.graphVersion}/${phoneId}/messages${suffix}`, {
-          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000),
-          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', ...target, type: 'text',
-            text: { preview_url: false, body: message.body }, biz_opaque_callback_data: message.id }),
+        const response = await postMessage(config.meta, phoneId, token, {
+          ...target, type: 'text', text: { preview_url: false, body: message.body }, biz_opaque_callback_data: message.id,
         });
         if (response.ok) {
           providerId = shortText((await response.json()).messages?.[0]?.id, 256) || null;
@@ -319,7 +362,7 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
   }
 
   return {
-    ingest, inbox, thread, send, simulate,
+    ingest, inbox, thread, send, simulate, sendAgendaDigest,
     async downloadAudio(businessId: string, mediaId: string, signal: AbortSignal) {
       const { token, phoneId } = await credentials(store, configuredByBusiness.get(businessId) ?? { id: businessId, phoneId: '' });
       if (!config.meta || !token) throw new Error('El negocio no tiene una conexión activa con WhatsApp.');

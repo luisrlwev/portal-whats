@@ -70,6 +70,28 @@ export interface AgendaCalendarWeek {
   days: AgendaCalendarDay[];
 }
 
+export interface AgendaDigestSettings {
+  enabled: boolean;
+  time: string;
+  recipient: string;
+  templateName: string;
+  language: string;
+}
+
+export type AgendaDigestStatus = 'sending' | 'accepted' | 'delivered' | 'failed' | 'unknown' | 'retry';
+
+export interface AgendaDigestReport {
+  settings: AgendaDigestSettings;
+  timeZone: string;
+  ready: boolean;
+  connected: boolean;
+  last: { date: string; status: AgendaDigestStatus; reason: string | null } | null;
+}
+
+export const defaultAgendaDigest: AgendaDigestSettings = {
+  enabled: false, time: '08:00', recipient: '', templateName: 'resumen_diario_citas', language: 'es_MX',
+};
+
 export function shiftAgendaDate(date: string, days: number) {
   const value = new Date(`${date}T00:00:00Z`);
   value.setUTCDate(value.getUTCDate() + days);

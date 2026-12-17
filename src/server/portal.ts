@@ -24,6 +24,7 @@ import { faqFileType } from './faq-files.ts';
 import { defaultAgenda, demoClinic } from '../agenda.ts';
 import { agendaDate, agendaSettingsInput, agendaToday } from './agenda.ts';
 import type { AgendaAction } from './agenda.ts';
+import { agendaDigestInput } from './agenda-digest.ts';
 
 const cookieName = 'portal_whats_session';
 const maxWebhookBytes = 2 * 1024 * 1024;
@@ -258,6 +259,15 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
       const url = new URL(req.url ?? '/', config.origin);
       let { pathname } = url;
       const method = req.method;
+      if (method === 'GET' && pathname === '/api/jobs/agenda-digest') {
+        if (config.demo || !config.cronSecret || !matchesSecret(req.headers.authorization, `Bearer ${config.cronSecret}`)) {
+          throw new HttpError(401, 'Solicitud no autorizada.');
+        }
+        if (!config.meta) return json(res, { ok: true });
+        const { failures } = await store.agendaDigests.run(Date.now(), whatsapp.sendAgendaDigest);
+        if (failures) throw new HttpError(503, 'Algunos resúmenes quedaron pendientes.');
+        return json(res, { ok: true });
+      }
       if (!config.demo && pathname === '/api/whatsapp/webhook') {
         if (!config.meta) throw new HttpError(503, 'La conexión con Meta está pendiente.');
         if (method === 'GET') {
@@ -518,6 +528,11 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         }
         if (!account.owner) throw new HttpError(403, 'Solo el dueño puede administrar la agenda.');
         const actor = { id: account.id, businessId };
+        if (pathname === '/api/agenda/digest' && (method === 'GET' || method === 'PUT')) {
+          if (method === 'PUT') await store.agendaDigests.save(actor, agendaDigestInput(parseJson(await rawBody(req, 4_000))));
+          const digest = await store.agendaDigests.report(businessId);
+          return json(res, { ...digest, ready: !config.demo && Boolean(config.meta && config.cronSecret), connected: await isConnected(businessId) });
+        }
         if (method === 'PUT' && pathname === '/api/agenda/settings') {
           await store.agenda.setSettings(actor, agendaSettingsInput(parseJson(await rawBody(req, 4_000))));
         } else if (method === 'PUT' && pathname === '/api/agenda/closed-date') {

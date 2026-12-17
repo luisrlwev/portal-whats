@@ -71,5 +71,7 @@ export function loadConfig({ demo = false, env = process.env } = {}): PortalConf
     if (verifyToken.length < 24 || tokenKey.length !== 32) throw new PortalSetupError('Revisa el token del webhook y la clave de cifrado de WhatsApp.');
     meta = { graphVersion, appSecret, verifyToken, signup: { appId, configurationId, tokenKey } };
   }
-  return { demo: false, port, origin, database, businesses: [], meta, ai };
+  const cronSecret = env.CRON_SECRET;
+  return { demo: false, port, origin, database, businesses: [], meta, ai,
+    cronSecret: cronSecret && /^[\x21-\x7e]{16,512}$/.test(cronSecret) ? cronSecret : undefined };
 }

@@ -95,7 +95,20 @@ export function agendaDate(value: unknown) {
 
 export const agendaToday = (timeZone: string) => localParts(datesIn(timeZone), Date.now()).date;
 
-const read = async (query: Queries, businessId: string): Promise<AgendaSettings> => {
+export const agendaLocalTime = (timeZone: string, at: number) => localParts(datesIn(timeZone), at);
+
+export async function agendaDayAppointments(query: Queries, businessId: string, date: string, timeZone: string) {
+  const central = Date.parse(`${date}T00:00:00Z`);
+  const format = datesIn(timeZone);
+  const rows = await query.all<{ startsAt: number; name: string }>(`
+    SELECT a.starts_at AS "startsAt", c.contact_name AS name FROM @agenda_appointments a
+    JOIN @conversations c ON c.business_id = a.business_id AND c.id = a.conversation_id
+    WHERE a.business_id = ? AND a.cancelled_at IS NULL AND a.starts_at >= ? AND a.starts_at < ?
+    ORDER BY a.starts_at, a.id`, businessId, central - day, central + 2 * day);
+  return rows.filter(row => localParts(format, row.startsAt).date === date);
+}
+
+export const agendaSettings = async (query: Queries, businessId: string): Promise<AgendaSettings> => {
   const row = await query.get<{ settings: string }>('SELECT settings FROM @agenda_settings WHERE business_id = ?', businessId);
   return row ? { ...defaultAgenda, ...JSON.parse(row.settings) as Partial<AgendaSettings> } : defaultAgenda;
 };
@@ -185,9 +198,9 @@ export type AgendaAction = { type: 'offer'; date?: string | null } | { type: 'ch
 
 export function agenda(db: Database) {
   return {
-    settings: (businessId: string) => read(db, businessId),
+    settings: (businessId: string) => agendaSettings(db, businessId),
     async calendar(businessId: string, date?: string): Promise<AgendaCalendarWeek> {
-      const settings = await read(db, businessId);
+      const settings = await agendaSettings(db, businessId);
       const { timeZone } = settings;
       const format = datesIn(timeZone);
       const now = Date.now();
@@ -250,7 +263,7 @@ export function agenda(db: Database) {
       return { name, phone, appointments, next: rows[customerPageSize] ? rows[customerPageSize - 1].id : null };
     },
     async report(businessId: string): Promise<AgendaReport> {
-      const settings = await read(db, businessId);
+      const settings = await agendaSettings(db, businessId);
       const appointments = await db.all<Appointment>(`
         SELECT a.id, a.starts_at AS "startsAt", a.ends_at AS "endsAt", a.time_zone AS "timeZone",
           c.contact_name AS "contactName", c.contact_phone AS "contactPhone", m.status AS confirmation
@@ -263,7 +276,7 @@ export function agenda(db: Database) {
     setSettings(actor: Owner, settings: AgendaSettingsUpdate) {
       return db.transaction(async tx => {
         await requireOwner(tx, actor);
-        const includeLocation = settings.includeLocation ?? (await read(tx, actor.businessId)).includeLocation;
+        const includeLocation = settings.includeLocation ?? (await agendaSettings(tx, actor.businessId)).includeLocation;
         await tx.run(`INSERT INTO @agenda_settings (business_id, settings) VALUES (?, ?)
           ON CONFLICT (business_id) DO UPDATE SET settings = excluded.settings`, actor.businessId, JSON.stringify({ ...settings, includeLocation }));
         await tx.run('DELETE FROM @agenda_offers WHERE business_id = ?', actor.businessId);
@@ -286,7 +299,7 @@ export function agenda(db: Database) {
     async prepareReply(tx: Queries, job: AssistantJob, action: AgendaAction) {
       const now = Date.now();
       const { businessId, conversationId, messageId } = job;
-      const settings = await read(tx, businessId);
+      const settings = await agendaSettings(tx, businessId);
       if (!await admitAssistantConversation(tx, businessId, conversationId, now)) throw new AccountError(429, 'El negocio alcanzó su cupo de IA.');
       if (!settings.enabled) return reply('Le pediré al equipo que te ayude con la reserva.', true);
       const previous = await tx.get<Reservation>(`SELECT starts_at AS "startsAt", ends_at AS "endsAt", time_zone AS "timeZone"

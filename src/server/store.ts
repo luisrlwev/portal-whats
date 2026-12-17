@@ -10,6 +10,7 @@ import { assistantUsage, assistantUsageSchema } from './assistant-usage.ts';
 import { assistantQuota, assistantQuotaMonth, assistantQuotaSchema } from './assistant-quota.ts';
 import { faqFiles, faqFilesSchema } from './faq-files.ts';
 import { agenda, agendaSchema } from './agenda.ts';
+import { agendaDigests, agendaDigestSchema } from './agenda-digest.ts';
 import { blankKnowledge, readKnowledge } from './knowledge.ts';
 
 export { blankKnowledge } from './knowledge.ts';
@@ -97,6 +98,7 @@ export async function openStore(config: PortalConfig) {
       await exec(assistantQuotaSchema);
       await exec(faqFilesSchema);
       await exec(agendaSchema);
+      await exec(agendaDigestSchema);
       if (!await get("SELECT id FROM @portal_migrations WHERE id = 'whatsapp-audio-v1'")) {
         await exec(`
           ALTER TABLE @messages ADD COLUMN media_id TEXT;
@@ -200,6 +202,7 @@ export async function openStore(config: PortalConfig) {
     assistantUsage: assistantUsage(db),
     assistantQuota: assistantQuota(db),
     agenda: agenda(db),
+    agendaDigests: agendaDigests(db, config.origin),
     faqFiles: faqFiles(db),
     business(businessId: string) {
       return get<{ id: string; name: string; displayPhone: string; suspended: boolean | number }>(`

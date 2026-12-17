@@ -273,6 +273,8 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .agenda-customer-status { padding: .2rem .5rem; border-radius: 99px; background: var(--paper); color: var(--muted); font-size: .8rem; }
 .agenda-customer-status.scheduled { background: var(--mint); color: var(--green-dark); }
 .agenda-customer-status.cancelled { background: #fff0ed; color: #842d27; }
+.agenda-digest-template { white-space: pre-wrap; margin-top: .45rem; padding: .65rem; background: var(--paper); border-radius: 8px; }
+.agenda-digest-last { border-top: 1px solid var(--line); padding-top: .55rem; }
 .quota-editor { display: flex; align-items: center; justify-content: flex-end; gap: .4rem; }
 .quota-editor input { width: 7ch; min-width: 5rem; font-variant-numeric: tabular-nums; }
 .quota-editor span { color: var(--green-dark); font-size: .84rem; }

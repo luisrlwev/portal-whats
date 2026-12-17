@@ -24,6 +24,7 @@ export interface PortalConfig {
   database: DatabaseConfig;
   businesses: Business[];
   demo: boolean;
+  cronSecret?: string;
   meta?: MetaConfig;
   ai?: { apiKey: string; model: string };
 }

@@ -3,7 +3,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
-import { defaultAgenda, demoClinic } from '../src/agenda.ts';
+import { defaultAgenda, defaultAgendaDigest, demoClinic } from '../src/agenda.ts';
 import { agendaToday } from '../src/server/agenda.ts';
 import { loadConfig } from '../src/server/config.ts';
 import { createPortal } from '../src/server/portal.ts';
@@ -243,4 +243,113 @@ test('la ficha conserva citas pasadas y pagina el historial de un contacto sin n
   const last = await store.agenda.customer(demoClinic.id, ids[0], first.next);
   assert.deepEqual(last.appointments.map(appointment => appointment.id), [ids[20]]);
   assert.equal(last.next, null);
+});
+
+test('el resumen por plantilla respeta la hora local, el destinatario y el aislamiento de cada negocio', async t => {
+  let now = Date.parse('2026-12-17T12:45:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const password = 'contrasena-agenda-resumen';
+  const businesses = ['a', 'b'].map((id, index) => ({ id: `digest-${id}`, name: `Negocio ${id}`, email: `digest-${id}@ejemplo.example`, password,
+    displayPhone: `+1202555010${index}`, phoneId: `42${index}`, wabaId: `52${index}`, token: `token-fixture-${id}` }));
+  const database = process.env.PORTAL_AGENDA_TEST_DATABASE_URL
+    ? { kind: 'postgres', url: process.env.PORTAL_AGENDA_TEST_DATABASE_URL } : { kind: 'sqlite', path: ':memory:' };
+  const config = { demo: false, port: 8787, origin: 'https://portal.example', businesses,
+    database, ai: { apiKey: 'fixture-ai', model: 'fixture' },
+    cronSecret: 'clave-del-programador-simulada', meta: { graphVersion: 'v27.0', appSecret: 'fixture-meta', verifyToken: 'fixture-verify' } };
+  const summaries = [];
+  let rejectOnce = true;
+  const request = await serve(t, config, { async fetcher(url, options) {
+    const body = JSON.parse(options.body);
+    if (String(url).endsWith('/responses')) return Response.json({ status: 'completed', output: [{
+      type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ reply: '', handoff: false,
+        attachmentKey: null, bookingAction: 'offer', bookingDate: '2026-12-17' }) }],
+    }] });
+    const from = businesses.find(business => String(url).includes(`/${business.phoneId}/messages`));
+    assert.ok(from);
+    assert.equal(options.headers.authorization, `Bearer ${from.token}`);
+    const id = randomUUID();
+    if (body.type === 'template') {
+      summaries.push({ from: from.id, body, id });
+      if (from.id === 'digest-b' && rejectOnce) {
+        rejectOnce = false;
+        return Response.json({ error: { code: 130429 } }, { status: 429 });
+      }
+    }
+    return Response.json({ messages: [{ id }] });
+  } });
+  const [a, b] = businesses;
+  const login = async email => (await request('/login', { method: 'POST', body: { email, password } })).cookie;
+  const ownerA = await login(a.email);
+  const ownerB = await login(b.email);
+  const settings = { ...defaultAgenda, enabled: true, weekdays: [0, 1, 2, 3, 4, 5, 6] };
+  for (const cookie of [ownerA, ownerB]) await request('/agenda/settings', { cookie, method: 'PUT', body: settings });
+  const digest = async cookie => (await request('/agenda/digest', { cookie })).data;
+  const save = (cookie, body, expected = 200) => request('/agenda/digest', { cookie, method: 'PUT', body, expected });
+  const run = (authorization = `Bearer ${config.cronSecret}`, expected = 200) =>
+    request('/jobs/agenda-digest', { headers: { authorization }, expected });
+  assert.deepEqual((await digest(ownerA)).settings, defaultAgendaDigest);
+  const enrollment = { ...defaultAgendaDigest, enabled: true, recipient: '+52 998 123 4567' };
+  await save(ownerA, { ...enrollment, time: '08:03' }, 400);
+  await save(ownerA, { ...enrollment, recipient: a.displayPhone }, 400);
+  await save(ownerA, enrollment);
+  const collaborator = 'colaborador@ejemplo.example';
+  const { data: invite } = await request('/team/invitations', { cookie: ownerA, method: 'POST', body: { email: collaborator }, expected: 201 });
+  await request('/invitations/accept', { method: 'POST', body: { token: new URL(invite.url).hash.slice(1), password } });
+  const member = await login(collaborator);
+  await request('/agenda/digest', { cookie: member, expected: 403 });
+  await save(member, enrollment, 403);
+
+  function webhook(business, events) {
+    const body = { object: 'whatsapp_business_account', entry: [{ id: business.wabaId, changes: [{ field: 'messages',
+      value: { metadata: { phone_number_id: business.phoneId }, ...events } }] }] };
+    return request('/whatsapp/webhook', { method: 'POST', body,
+      headers: { 'x-hub-signature-256': `sha256=${createHmac('sha256', config.meta.appSecret).update(JSON.stringify(body)).digest('hex')}` } });
+  }
+  async function book(business, from, name, selection) {
+    for (const body of ['Quiero una cita hoy', selection]) await webhook(business, {
+      contacts: [{ wa_id: from, profile: { name } }], messages: [{ id: randomUUID(), from,
+        timestamp: String(Math.floor(now / 1000)), type: 'text', text: { body } }],
+    });
+  }
+  await book(a, '12025550201', 'Ana Demo', '1');
+  await book(a, '12025550202', 'Cita Cancelada', '1');
+  await book(b, '12025550201', 'Otro Negocio', '1');
+  const { data: calendarA } = await request('/agenda', { cookie: ownerA });
+  const cancelled = calendarA.appointments.find(appointment => appointment.contactName === 'Cita Cancelada');
+  await request('/agenda/cancel', { cookie: ownerA, method: 'POST', body: { id: cancelled.id } });
+  await run('Bearer clave-equivocada', 401);
+  await run();
+  assert.equal(summaries.length, 0);
+
+  now += 15 * 60_000;
+  await Promise.all([run(), run()]);
+  assert.equal(summaries.length, 1);
+  const [{ body, id }] = summaries;
+  assert.equal(body.to, '529981234567');
+  assert.equal(body.template.name, 'resumen_diario_citas');
+  assert.equal(body.template.language.code, 'es_MX');
+  assert.deepEqual(body.template.components[0].parameters.map(part => part.text),
+    ['17 de diciembre de 2026', '1', '09:00 Ana Demo', config.origin]);
+  await webhook(b, { statuses: [{ id, status: 'delivered', biz_opaque_callback_data: body.biz_opaque_callback_data }] });
+  assert.equal((await digest(ownerA)).last.status, 'accepted');
+  await webhook(a, { statuses: [{ id, status: 'delivered', biz_opaque_callback_data: body.biz_opaque_callback_data }] });
+  assert.equal((await digest(ownerA)).last.status, 'delivered');
+  assert.equal((await digest(ownerB)).last, null);
+
+  const later = { ...enrollment, time: '08:15', recipient: '529981112222', templateName: 'resumen_estudio', language: 'es' };
+  await save(ownerB, later);
+  now += 15 * 60_000;
+  await run();
+  assert.equal((await digest(ownerB)).last.status, 'retry');
+  await run();
+  assert.equal(summaries.length, 2);
+  now += 15 * 60_000;
+  await run();
+  assert.equal(summaries.length, 3);
+  const last = summaries.at(-1);
+  assert.equal(last.from, b.id);
+  assert.equal(last.body.to, '529981112222');
+  assert.equal(last.body.template.name, 'resumen_estudio');
+  assert.equal(last.body.template.components[0].parameters[2].text, '09:00 Otro Negocio');
+  assert.equal((await digest(ownerB)).last.status, 'accepted');
 });

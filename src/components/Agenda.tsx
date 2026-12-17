@@ -5,6 +5,7 @@ import type { AgendaReport, AgendaSettings } from '../agenda.ts';
 import { request, wasAborted } from '../client/api.ts';
 import { AgendaCalendar } from './AgendaCalendar.tsx';
 import { AgendaCustomerCard } from './AgendaCustomerCard.tsx';
+import { AgendaDigestPanel } from './AgendaDigestPanel.tsx';
 
 function delivery(status: string | null) {
   if (['delivered', 'read'].includes(status ?? '')) return 'Confirmación entregada';
@@ -22,7 +23,7 @@ export function Agenda({ owner, report, clearError }: { owner: boolean; report: 
   const [notice, setNotice] = useState('');
   const [date, setDate] = useState('');
   const [cancelling, setCancelling] = useState<string | null>(null);
-  const [view, setView] = useState<'calendar' | 'appointments' | 'settings'>('calendar');
+  const [view, setView] = useState<'calendar' | 'appointments' | 'settings' | 'digest'>('calendar');
   const [refreshKey, setRefreshKey] = useState(0);
   const [customerAppointment, setCustomerAppointment] = useState<string | null>(null);
   const customerDialog = useRef<HTMLDialogElement>(null);
@@ -88,6 +89,7 @@ export function Agenda({ owner, report, clearError }: { owner: boolean; report: 
         <button type="button" aria-pressed={view === 'calendar'} onClick={() => setView('calendar')}>Calendario</button>
         <button type="button" aria-pressed={view === 'appointments'} onClick={() => setView('appointments')}>Próximas citas</button>
         {owner && <button type="button" aria-pressed={view === 'settings'} onClick={() => setView('settings')}>Disponibilidad</button>}
+        {owner && <button type="button" aria-pressed={view === 'digest'} onClick={() => setView('digest')}>Resumen diario</button>}
       </div>
       <button type="button" className="secondary" disabled={busy} onClick={() => void refresh()}>Actualizar</button>
     </div>
@@ -168,6 +170,7 @@ export function Agenda({ owner, report, clearError }: { owner: boolean; report: 
         </li>)}
       </ul>}
     </section>}
+    {view === 'digest' && owner && <AgendaDigestPanel refreshKey={refreshKey} report={report} clearError={clearError} />}
     <dialog className="agenda-customer-dialog" ref={customerDialog} aria-labelledby="agenda-customer-title"
       onClose={() => setCustomerAppointment(null)}>
       <div className="agenda-customer-body">

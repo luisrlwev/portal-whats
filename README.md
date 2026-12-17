@@ -115,6 +115,21 @@ Con WhatsApp conectado y la atención automática activa, el asistente interpret
 
 Para compartir la ubicación al confirmar una cita, el dueño guarda la dirección y el enlace de Google Maps en **Base de conocimiento** y activa **Incluir la ubicación en la confirmación por WhatsApp** en **Agenda → Disponibilidad**. La opción empieza desactivada por negocio. La confirmación agrega los datos disponibles al momento de reservar.
 
+### Resumen diario por WhatsApp
+
+1. Guarda un `CRON_SECRET` aleatorio como variable de **Production** en Vercel y despliega la revisión. La programación `agenda-digest` revisa cada 15 minutos los negocios que tienen el resumen habilitado. Usa la zona horaria de la agenda y en Hobby puede enviar el aviso dentro del intervalo siguiente a la hora elegida. [Configurar una ruta de Vercel Schedules](https://vercel.com/docs/schedules/handle-runs#path-targets) · [Frecuencia y límites por plan](https://vercel.com/docs/schedules/limits#frequency-and-jitter)
+2. En la cuenta de WhatsApp Business del negocio, crea y solicita aprobación para una **plantilla de texto** con parámetros posicionales en el cuerpo. Usa el nombre `resumen_diario_citas` e idioma Español (México), `es_MX`, o indica el nombre y el código de la plantilla aprobada en el portal. Usa cuatro variables, sin cabecera ni botones con variables. [Plantillas de texto de WhatsApp](https://www.postman.com/meta/whatsapp-business-platform/request/o65u5m5/send-message-template-text)
+
+   ```text
+   Resumen de la agenda para el {{1}}. Tienes {{2}} citas programadas.
+   Horarios y clientes: {{3}}.
+   Consulta {{4}} para ver la agenda completa o desactivar este aviso.
+   ```
+
+   Ejemplos en ese orden: `17 de diciembre de 2026`, `2`, `09:00 Ana · 11:30 Luis`, `https://portal-whats.vercel.app`.
+
+3. El dueño abre **Agenda → Resumen diario**, elige la hora, escribe su número receptor con código de país y activa el resumen. El receptor debe ser distinto del WhatsApp que el negocio usa como remitente. La vista muestra el estado del último intento. El resumen usa las citas de ese día, omite las canceladas e incluye un enlace al portal para ver el listado completo. Si el día está vacío, el resumen indica que hay cero citas. El horario y el destinatario se guardan por negocio.
+
 ## Prioridades del portal
 
 1. **Privacidad y eliminación de datos.** Configurar `PORTAL_PRIVACY_RESPONSIBLE_NAME` y `PORTAL_PRIVACY_ADDRESS` en Production de Vercel con el nombre y domicilio aprobados para el aviso. El siguiente despliegue los muestra públicamente en `/privacidad`. Registrar esa ruta como política y `/eliminacion-de-datos` como URL de instrucciones en **Configuración de la app → Básica** de Meta. [Campos de Meta](https://developers.facebook.com/documentation/development/create-an-app/app-dashboard/basic-settings)
