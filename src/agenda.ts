@@ -22,10 +22,7 @@ export const demoClinic = {
   email: 'clinica@piloto.example', password: 'Clinica-Piloto-2026!', displayPhone: '+1 202 555 0103', wabaId: '103', phoneId: '203',
 };
 
-export interface Appointment {
-  id: string;
-  startsAt: number;
-  endsAt: number;
+export interface Appointment extends AgendaAppointmentTime {
   timeZone: string;
   contactName: string;
   contactPhone: string | null;
@@ -43,11 +40,28 @@ export interface AgendaTimeRange {
   endsAt: number;
 }
 
+export interface AgendaAppointmentTime extends AgendaTimeRange {
+  id: string;
+}
+
+export interface AgendaCustomerAppointment extends AgendaAppointmentTime {
+  timeZone: string;
+  status: 'scheduled' | 'past' | 'cancelled';
+}
+
+export interface AgendaCustomer {
+  name: string;
+  phone: string | null;
+  appointments: AgendaCustomerAppointment[];
+  next: string | null;
+}
+
 export interface AgendaCalendarDay {
   date: string;
   status: 'open' | 'blocked' | 'closed';
   available: AgendaTimeRange[];
-  occupied: AgendaTimeRange[];
+  occupied: AgendaAppointmentTime[];
+  cancelled: AgendaAppointmentTime[];
 }
 
 export interface AgendaCalendarWeek {
@@ -60,4 +74,10 @@ export function shiftAgendaDate(date: string, days: number) {
   const value = new Date(`${date}T00:00:00Z`);
   value.setUTCDate(value.getUTCDate() + days);
   return value.toISOString().slice(0, 10);
+}
+
+export function formatAppointmentDate({ startsAt, timeZone }: { startsAt: number; timeZone: string }) {
+  return new Intl.DateTimeFormat('es-MX', {
+    timeZone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: false,
+  }).format(startsAt);
 }

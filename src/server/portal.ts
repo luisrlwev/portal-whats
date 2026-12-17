@@ -510,6 +510,12 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
           if (date !== null && (!valid || valid < '0001-01-08' || valid > '9999-12-24')) throw new HttpError(400, 'Selecciona una fecha válida.');
           return json(res, await store.agenda.calendar(businessId, valid ?? undefined));
         }
+        const customer = pathname.match(/^\/api\/agenda\/appointments\/([a-f0-9-]{36})\/customer$/);
+        if (method === 'GET' && customer) {
+          const before = url.searchParams.get('before');
+          if (before !== null && !/^[a-f0-9-]{36}$/.test(before)) throw new HttpError(400, 'Selecciona una página válida del historial.');
+          return json(res, await store.agenda.customer(businessId, customer[1], before));
+        }
         if (!account.owner) throw new HttpError(403, 'Solo el dueño puede administrar la agenda.');
         const actor = { id: account.id, businessId };
         if (method === 'PUT' && pathname === '/api/agenda/settings') {

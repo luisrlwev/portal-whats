@@ -1,16 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { agendaDays } from '../agenda.ts';
-import type { AgendaReport, AgendaSettings, Appointment } from '../agenda.ts';
+import { agendaDays, formatAppointmentDate } from '../agenda.ts';
+import type { AgendaReport, AgendaSettings } from '../agenda.ts';
 import { request, wasAborted } from '../client/api.ts';
 import { AgendaCalendar } from './AgendaCalendar.tsx';
-
-function appointmentDate(appointment: Appointment) {
-  const format = new Intl.DateTimeFormat('es-MX', {
-    timeZone: appointment.timeZone, weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: false,
-  });
-  return format.format(appointment.startsAt);
-}
+import { AgendaCustomerCard } from './AgendaCustomerCard.tsx';
 
 function delivery(status: string | null) {
   if (['delivered', 'read'].includes(status ?? '')) return 'Confirmación entregada';
@@ -30,6 +24,8 @@ export function Agenda({ owner, report, clearError }: { owner: boolean; report: 
   const [cancelling, setCancelling] = useState<string | null>(null);
   const [view, setView] = useState<'calendar' | 'appointments' | 'settings'>('calendar');
   const [refreshKey, setRefreshKey] = useState(0);
+  const [customerAppointment, setCustomerAppointment] = useState<string | null>(null);
+  const customerDialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -78,6 +74,12 @@ export function Agenda({ owner, report, clearError }: { owner: boolean; report: 
     if (date && await change('/agenda/closed-date', 'PUT', { date, closed: true }, 'Fecha bloqueada.')) setDate('');
   }
 
+  function openCustomer(appointmentId: string) {
+    clearError();
+    setCustomerAppointment(appointmentId);
+    customerDialog.current?.showModal();
+  }
+
   if (loading) return <p role="status">Cargando agenda…</p>;
   if (!data || !settings) return <p>No se pudo cargar la agenda.</p>;
   return <div className="agenda-layout">
@@ -92,7 +94,7 @@ export function Agenda({ owner, report, clearError }: { owner: boolean; report: 
     <p className="agenda-booking-status">{data.settings.enabled ? 'Reservas por WhatsApp activas' : 'Reservas por WhatsApp pausadas'}</p>
     {notice && <p role="status">{notice}</p>}
     {view === 'calendar' && <section className="admin-card" aria-label="Calendario semanal">
-      <AgendaCalendar refreshKey={refreshKey} busy={busy} report={report} onBlock={owner ? (date, blocked) => {
+      <AgendaCalendar refreshKey={refreshKey} busy={busy} report={report} onCustomer={openCustomer} onBlock={owner ? (date, blocked) => {
         void change('/agenda/closed-date', 'PUT', { date, closed: blocked }, blocked ? 'Fecha bloqueada.' : 'Fecha habilitada.');
       } : undefined} />
     </section>}
@@ -100,17 +102,22 @@ export function Agenda({ owner, report, clearError }: { owner: boolean; report: 
       {data.appointments.length ? <ul className="agenda-appointments">
         {data.appointments.map(appointment => <li key={appointment.id}>
           <div><strong>{appointment.contactName || appointment.contactPhone || 'Contacto de WhatsApp'}</strong>
-            <p><time dateTime={new Date(appointment.startsAt).toISOString()}>{appointmentDate(appointment)}</time>
+            <p><time dateTime={new Date(appointment.startsAt).toISOString()}>{formatAppointmentDate(appointment)}</time>
               {' · '}{Math.round((appointment.endsAt - appointment.startsAt) / 60_000)} min</p>
             <small>{delivery(appointment.confirmation)}</small>
           </div>
-          {owner && (cancelling === appointment.id ? <div className="agenda-actions">
-            <p>La cita liberará el horario. Avisa al paciente desde Conversaciones.</p>
+          <div className="agenda-actions">
+            <button type="button" className="secondary" onClick={() => openCustomer(appointment.id)}>Ver ficha</button>
+            {owner && cancelling !== appointment.id && <button type="button" className="secondary" disabled={busy}
+              onClick={() => setCancelling(appointment.id)}>Cancelar cita</button>}
+          </div>
+          {owner && cancelling === appointment.id && <div className="agenda-actions agenda-cancel-confirm">
+            <p>La cita liberará el horario. Avisa al cliente desde Conversaciones.</p>
             <button type="button" className="secondary danger" disabled={busy} onClick={async () => {
               if (await change('/agenda/cancel', 'POST', { id: appointment.id }, 'Cita cancelada.')) setCancelling(null);
             }}>Confirmar cancelación</button>
             <button type="button" className="secondary" onClick={() => setCancelling(null)}>Volver</button>
-          </div> : <button type="button" className="secondary" disabled={busy} onClick={() => setCancelling(appointment.id)}>Cancelar cita</button>)}
+          </div>}
         </li>)}
       </ul> : <p>Aún no hay citas próximas.</p>}
     </section>}
@@ -161,5 +168,15 @@ export function Agenda({ owner, report, clearError }: { owner: boolean; report: 
         </li>)}
       </ul>}
     </section>}
+    <dialog className="agenda-customer-dialog" ref={customerDialog} aria-labelledby="agenda-customer-title"
+      onClose={() => setCustomerAppointment(null)}>
+      <div className="agenda-customer-body">
+        <header className="usage-toolbar">
+          <h2 id="agenda-customer-title">Ficha del cliente</h2>
+          <button type="button" className="secondary" onClick={() => customerDialog.current?.close()}>Cerrar</button>
+        </header>
+        {customerAppointment && <AgendaCustomerCard key={customerAppointment} appointmentId={customerAppointment} report={report} />}
+      </div>
+    </dialog>
   </div>;
 }

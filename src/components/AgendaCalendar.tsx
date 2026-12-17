@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { shiftAgendaDate } from '../agenda.ts';
-import type { AgendaCalendarDay, AgendaCalendarWeek, AgendaTimeRange } from '../agenda.ts';
+import type { AgendaAppointmentTime, AgendaCalendarDay, AgendaCalendarWeek, AgendaTimeRange } from '../agenda.ts';
 import { request, wasAborted } from '../client/api.ts';
 
 const civilDate = (value: string) => new Date(`${value}T00:00:00Z`);
@@ -16,20 +16,33 @@ function dayStatus(day: AgendaCalendarDay, today: string) {
   return day.available.length === 1 ? '1 horario libre' : `${day.available.length} horarios libres`;
 }
 
-function Hours({ ranges, format }: { ranges: AgendaTimeRange[]; format: Intl.DateTimeFormat }) {
+function TimeRange({ range: { startsAt, endsAt }, format }: { range: AgendaTimeRange; format: Intl.DateTimeFormat }) {
+  return <>
+    <time dateTime={new Date(startsAt).toISOString()}>{format.format(startsAt)}</time>
+    {'–'}<time dateTime={new Date(endsAt).toISOString()}>{format.format(endsAt)}</time>
+  </>;
+}
+
+function AppointmentLinks({ appointments, format, onCustomer }: {
+  appointments: AgendaAppointmentTime[];
+  format: Intl.DateTimeFormat;
+  onCustomer: (appointmentId: string) => void;
+}) {
   return <ul className="agenda-calendar-hours">
-    {ranges.map(({ startsAt, endsAt }) => <li key={startsAt}>
-      <time dateTime={new Date(startsAt).toISOString()}>{format.format(startsAt)}</time>
-      {'–'}<time dateTime={new Date(endsAt).toISOString()}>{format.format(endsAt)}</time>
+    {appointments.map(appointment => <li key={appointment.id}>
+      <button type="button" className="secondary" onClick={() => onCustomer(appointment.id)}>
+        <TimeRange range={appointment} format={format} /> <span>Ver ficha</span>
+      </button>
     </li>)}
   </ul>;
 }
 
-export function AgendaCalendar({ refreshKey, busy, report, onBlock }: {
+export function AgendaCalendar({ refreshKey, busy, report, onBlock, onCustomer }: {
   refreshKey: number;
   busy: boolean;
   report: (error: unknown) => void;
   onBlock?: (date: string, blocked: boolean) => void;
+  onCustomer: (appointmentId: string) => void;
 }) {
   const [reference, setReference] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -79,18 +92,21 @@ export function AgendaCalendar({ refreshKey, busy, report, onBlock }: {
       {week.days.map(item => {
         const status = dayStatus(item, week.today);
         const booked = item.occupied.length === 1 ? '1 cita' : `${item.occupied.length} citas`;
+        const cancelled = item.cancelled.length === 1 ? '1 cancelada' : `${item.cancelled.length} canceladas`;
         return <button type="button" className="agenda-calendar-day" key={item.date} disabled={loading}
           aria-pressed={item.date === day.date} aria-current={item.date === week.today ? 'date' : undefined}
-          aria-label={`${fullDate.format(civilDate(item.date))}, ${status}${item.occupied.length ? `, ${booked}` : ''}`}
+          aria-label={[fullDate.format(civilDate(item.date)), status, item.occupied.length && booked, item.cancelled.length && cancelled].filter(Boolean).join(', ')}
           onClick={() => setSelectedDate(item.date)}>
           <span>{shortDay.format(civilDate(item.date))}</span>
           <time dateTime={item.date}>{Number(item.date.slice(-2))}</time>
           <small className={item.status === 'blocked' ? 'agenda-blocked' : undefined}>{status}</small>
           {item.occupied.length > 0 && <small className="agenda-occupied">{booked}</small>}
+          {item.cancelled.length > 0 && <small>{cancelled}</small>}
           <span className="agenda-calendar-markers" aria-hidden="true">
             {item.available.length > 0 && <i className="agenda-marker free" />}
             {item.occupied.length > 0 && <i className="agenda-marker occupied" />}
             {item.status === 'blocked' && <i className="agenda-marker blocked" />}
+            {item.cancelled.length > 0 && <i className="agenda-marker cancelled" />}
           </span>
         </button>;
       })}
@@ -99,6 +115,7 @@ export function AgendaCalendar({ refreshKey, busy, report, onBlock }: {
       <li><i className="agenda-marker free" /> Libre</li>
       <li><i className="agenda-marker occupied" /> Ocupado</li>
       <li><i className="agenda-marker blocked" /> Bloqueado</li>
+      <li><i className="agenda-marker cancelled" /> Cancelado</li>
     </ul>
     <section className="agenda-calendar-detail" aria-labelledby="agenda-calendar-day">
       <header className="agenda-calendar-header">
@@ -111,12 +128,17 @@ export function AgendaCalendar({ refreshKey, busy, report, onBlock }: {
       <div className="agenda-calendar-periods">
         {day.status === 'open' && <div>
           <h4>Horarios disponibles</h4>
-          {day.available.length ? <div className="agenda-free"><Hours ranges={day.available} format={format} /></div> :
+          {day.available.length ? <ul className="agenda-calendar-hours agenda-free">{day.available.map(range =>
+            <li key={range.startsAt}><TimeRange range={range} format={format} /></li>)}</ul> :
             <p>{day.date < week.today ? 'Los horarios de este día ya pasaron.' : 'Ya no quedan horarios libres para este día.'}</p>}
         </div>}
         {(day.status === 'open' || day.occupied.length > 0) && <div>
           <h4>Horarios ocupados</h4>
-          {day.occupied.length ? <div className="agenda-occupied"><Hours ranges={day.occupied} format={format} /></div> : <p>Sin citas registradas.</p>}
+          {day.occupied.length ? <div className="agenda-occupied"><AppointmentLinks appointments={day.occupied} format={format} onCustomer={onCustomer} /></div> : <p>Sin horarios ocupados.</p>}
+        </div>}
+        {day.cancelled.length > 0 && <div className="agenda-cancelled">
+          <h4>Citas canceladas</h4>
+          <AppointmentLinks appointments={day.cancelled} format={format} onCustomer={onCustomer} />
         </div>}
       </div>
     </section>

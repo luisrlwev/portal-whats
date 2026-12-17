@@ -7,6 +7,7 @@ import { defaultAgenda, demoClinic } from '../src/agenda.ts';
 import { agendaToday } from '../src/server/agenda.ts';
 import { loadConfig } from '../src/server/config.ts';
 import { createPortal } from '../src/server/portal.ts';
+import { blankKnowledge, openStore } from '../src/server/store.ts';
 
 async function serve(t, config, dependencies) {
   const portal = await createPortal(config, dependencies);
@@ -51,16 +52,16 @@ test('la clínica demo permite reservar y ver una cita sin credenciales externas
   assert.equal(agenda.appointments.length, 1);
   assert.equal(agenda.appointments[0].contactName, 'Lucía Demo');
   assert.equal(agenda.appointments[0].confirmation, 'accepted');
-  assert.equal(await lastReply(), `Tu cita está confirmada para el ${secondTime} (hora local de la clínica).`);
+  assert.equal(await lastReply(), `Tu reserva está confirmada para el ${secondTime} (hora local del negocio).`);
 });
 
-test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble reserva', async t => {
+test('la agenda confirma por WhatsApp, aísla negocios y conserva el historial del cliente', async t => {
   const origin = 'https://portal.example';
   const password = 'contrasena-clinica-prueba';
   const appSecret = 'fixture-meta-agenda';
   const today = agendaToday(defaultAgenda.timeZone);
   const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-  const businesses = ['a', 'b'].map((id, i) => ({ id, name: 'Clínica ' + id, email: id + '@ejemplo.example', password,
+  const businesses = ['a', 'b'].map((id, i) => ({ id, name: ['Restaurante Demo', 'Estudio de Manicure Demo'][i], email: id + '@ejemplo.example', password,
     displayPhone: '+1 202 555 010' + i, phoneId: '20' + i, wabaId: '10' + i, token: 'fixture-' + id }));
   const database = process.env.PORTAL_AGENDA_TEST_DATABASE_URL
     ? { kind: 'postgres', url: process.env.PORTAL_AGENDA_TEST_DATABASE_URL } : { kind: 'sqlite', path: ':memory:' };
@@ -130,6 +131,7 @@ test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble rese
 
   function inbound(business, from, body) {
     return { id: business.wabaId, changes: [{ field: 'messages', value: { metadata: { phone_number_id: business.phoneId },
+      contacts: [{ wa_id: from, profile: { name: `Cliente de ${business.name}` } }],
       messages: [{ id: randomUUID(), from, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body } }],
     } }] };
   }
@@ -142,7 +144,7 @@ test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble rese
   const phone1 = '12025550201';
   const phone2 = '12025550202';
   const sentTo = (business, phone) => deliveries.filter(item => item.businessId === business.id && item.phone === phone).at(-1)?.text;
-  const ask = (business, phone) => inbound(business, phone, 'Quiero una cita mañana');
+  const ask = (business, phone) => inbound(business, phone, business.id === 'a' ? 'Quiero reservar una mesa mañana' : 'Quiero agendar un turno de manicure mañana');
   await webhook(ask(a, phone1), ask(a, phone2), ask(b, phone1));
   assert.match(sentTo(a, phone1), /^1\. /m);
   assert.match(sentTo(a, phone2), /^1\. /m);
@@ -158,12 +160,21 @@ test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble rese
   await webhook(first);
   const appointmentsA = (await agenda(ownerA)).appointments;
   assert.equal(appointmentsA.length, 1);
-  const confirmationsA = deliveries.filter(item => item.businessId === 'a' && item.text.includes('Tu cita está confirmada'));
+  const [appointmentA] = appointmentsA;
+  const confirmationsA = deliveries.filter(item => item.businessId === 'a' && item.text.includes('Tu reserva está confirmada'));
   assert.equal(confirmationsA.length, 1);
   assert.ok(confirmationsA[0].text.endsWith(`\n\nDirección: ${locationA.address}\n\nGoogle Maps: ${locationA.googleMapsUrl}`));
+  const customerPhone = confirmationsA[0].phone;
+  const customerPath = id => `/agenda/appointments/${id}/customer`;
+  const profile = async (id, cookie = ownerA) => (await request(customerPath(id), { cookie })).data;
+  assert.deepEqual(await profile(appointmentA.id, member), {
+    name: `Cliente de ${a.name}`, phone: customerPhone, next: null,
+    appointments: [{ id: appointmentA.id, ...availableBeforeBooking[0], timeZone: settings.timeZone, status: 'scheduled' }],
+  });
+  await request(customerPath(appointmentA.id), { cookie: ownerB, expected: 404 });
   assert.ok(deliveries.some(item => item.businessId === 'a' && item.text.includes('Ese horario ya no está disponible')));
   assert.equal((await agenda(ownerB)).appointments.length, 0);
-  assert.deepEqual((await calendarDay(ownerA)).occupied, [availableBeforeBooking[0]]);
+  assert.deepEqual((await calendarDay(ownerA)).occupied, [{ id: appointmentA.id, ...availableBeforeBooking[0] }]);
   assert.deepEqual((await calendarDay(ownerA)).available, availableBeforeBooking.slice(1));
   assert.deepEqual((await calendarDay(ownerB)).occupied, []);
   assert.deepEqual((await calendarDay(ownerB)).available, [availableBeforeBooking[0]]);
@@ -172,21 +183,64 @@ test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble rese
   assert.equal((await agenda(ownerB)).appointments.length, 0);
   await webhook(inbound(b, phone1, 'La opción 1'));
   const [appointmentB] = (await agenda(ownerB)).appointments;
-  assert.equal(appointmentB.startsAt, appointmentsA[0].startsAt);
+  assert.equal(appointmentB.startsAt, appointmentA.startsAt);
   assert.equal(appointmentB.confirmation, 'accepted');
   assert.doesNotMatch(sentTo(b, phone1), /Dirección:|Google Maps:/);
+  assert.equal((await profile(appointmentB.id, ownerB)).name, `Cliente de ${b.name}`);
+  await request(customerPath(appointmentB.id), { cookie: ownerA, expected: 404 });
+  await request(`${customerPath(appointmentA.id)}?before=${appointmentB.id}`, { cookie: ownerA, expected: 404 });
   await write('closed-date', ownerB, { date: tomorrow, closed: true });
-  assert.deepEqual(await calendarDay(ownerB), { date: tomorrow, status: 'blocked', available: [], occupied: [availableBeforeBooking[0]] });
+  assert.deepEqual(await calendarDay(ownerB), { date: tomorrow, status: 'blocked', available: [],
+    occupied: [{ id: appointmentB.id, ...availableBeforeBooking[0] }], cancelled: [] });
   await write('cancel', ownerA, { id: appointmentB.id }, 404, 'POST');
-  await write('cancel', ownerA, { id: appointmentsA[0].id }, 200, 'POST');
+  await write('cancel', ownerA, { id: appointmentA.id }, 200, 'POST');
   assert.equal((await agenda(ownerA)).appointments.length, 0);
   assert.deepEqual((await calendarDay(ownerA)).available, availableBeforeBooking);
+  const cancelled = [{ id: appointmentA.id, ...availableBeforeBooking[0] }];
+  assert.deepEqual((await calendarDay(ownerA)).cancelled, cancelled);
+  assert.equal((await profile(appointmentA.id)).appointments[0].status, 'cancelled');
 
   await write('closed-date', ownerA, { date: tomorrow, closed: true });
-  assert.deepEqual(await calendarDay(ownerA), { date: tomorrow, status: 'blocked', available: [], occupied: [] });
+  assert.deepEqual(await calendarDay(ownerA), { date: tomorrow, status: 'blocked', available: [], occupied: [], cancelled });
   await webhook(ask(a, phone1));
   assert.match(sentTo(a, phone1), /No encuentro horarios/);
   assert.equal((await agenda(ownerB)).appointments.length, 1);
   await write('closed-date', ownerA, { date: tomorrow, closed: false });
   assert.deepEqual((await calendarDay(ownerA)).available, availableBeforeBooking);
+  await webhook(ask(a, customerPhone));
+  await webhook(inbound(a, customerPhone, '2'));
+  const [newAppointment] = (await agenda(ownerA)).appointments;
+  assert.deepEqual((await profile(newAppointment.id)).appointments.map(({ id, status }) => ({ id, status })), [
+    { id: newAppointment.id, status: 'scheduled' }, { id: appointmentA.id, status: 'cancelled' },
+  ]);
+  const { data: previousPage } = await request(`${customerPath(newAppointment.id)}?before=${newAppointment.id}`, { cookie: ownerA });
+  assert.deepEqual(previousPage.appointments.map(row => row.id), [appointmentA.id]);
+});
+
+test('la ficha conserva citas pasadas y pagina el historial de un contacto sin número visible', async t => {
+  const config = loadConfig({ demo: true, env: {} });
+  config.database = { kind: 'sqlite', path: ':memory:' };
+  const store = await openStore(config);
+  t.after(() => store.close());
+  await store.seedDemo(demoClinic.id, blankKnowledge(), [{ contact: '12025550175', name: 'Lucía Demo', texts: ['Hola'] }]);
+  const { id: conversationId } = await store.get('SELECT id FROM @conversations WHERE business_id = ?', demoClinic.id);
+  const ids = Array.from({ length: 21 }, () => randomUUID());
+  const now = Date.now();
+  await store.transaction(async tx => {
+    await tx.run('UPDATE @conversations SET contact_phone = NULL WHERE business_id = ? AND id = ?', demoClinic.id, conversationId);
+    for (const [index, id] of ids.entries()) {
+      const start = now - (index + 1) * 86_400_000;
+      await tx.run(`INSERT INTO @agenda_appointments (business_id, id, conversation_id, request_id, starts_at, ends_at, time_zone)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`, demoClinic.id, id, conversationId, randomUUID(), start, start + 1_800_000, 'America/Cancun');
+    }
+  });
+  const first = await store.agenda.customer(demoClinic.id, ids[0], null);
+  assert.equal(first.name, 'Lucía Demo');
+  assert.equal(first.phone, null);
+  assert.equal(first.next, ids[19]);
+  assert.deepEqual(first.appointments.map(appointment => appointment.id), ids.slice(0, 20));
+  assert.ok(first.appointments.every(appointment => appointment.status === 'past'));
+  const last = await store.agenda.customer(demoClinic.id, ids[0], first.next);
+  assert.deepEqual(last.appointments.map(appointment => appointment.id), [ids[20]]);
+  assert.equal(last.next, null);
 });

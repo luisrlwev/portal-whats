@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { defaultAgenda, shiftAgendaDate } from '../agenda.ts';
-import type { AgendaCalendarDay, AgendaCalendarWeek, AgendaReport, AgendaSettings, AgendaTimeRange, Appointment } from '../agenda.ts';
+import type { AgendaAppointmentTime, AgendaCalendarDay, AgendaCalendarWeek, AgendaCustomer, AgendaCustomerAppointment, AgendaReport, AgendaSettings, AgendaTimeRange, Appointment } from '../agenda.ts';
 import { AccountError, requireOwner } from './accounts.ts';
 import type { Database, Queries } from './database.ts';
 import { admitAssistantConversation } from './assistant-quota.ts';
@@ -23,6 +23,7 @@ export const agendaSchema = `
     FOREIGN KEY (business_id, conversation_id) REFERENCES @conversations(business_id, id)
   );
   CREATE UNIQUE INDEX IF NOT EXISTS agenda_active_slot ON @agenda_appointments(business_id, starts_at) WHERE cancelled_at IS NULL;
+  CREATE INDEX IF NOT EXISTS agenda_customer_history ON @agenda_appointments(business_id, conversation_id, starts_at DESC, id DESC);
   CREATE TABLE IF NOT EXISTS @agenda_offers (
     business_id TEXT NOT NULL, conversation_id TEXT NOT NULL, code TEXT NOT NULL, slots TEXT NOT NULL, expires_at BIGINT NOT NULL,
     PRIMARY KEY (business_id, conversation_id),
@@ -34,6 +35,7 @@ const day = 86_400_000;
 const minute = 60_000;
 const horizon = 14;
 const offerLifetime = 15 * minute;
+const customerPageSize = 20;
 type Owner = { businessId: string; id: string };
 type Slot = AgendaTimeRange;
 type Reservation = Slot & { timeZone: string };
@@ -124,14 +126,16 @@ function* slotsOn(date: string, settings: AgendaSettings, format: Intl.DateTimeF
   }
 }
 
-const busySlots = (query: Queries, businessId: string, from: number, until: number) =>
-  query.all<Slot>(`SELECT starts_at AS "startsAt", ends_at AS "endsAt" FROM @agenda_appointments
-    WHERE business_id = ? AND cancelled_at IS NULL AND ends_at > ? AND starts_at < ? ORDER BY starts_at`, businessId, from, until);
+const slotsInRange = (query: Queries, businessId: string, from: number, until: number, includeCancelled = false) =>
+  query.all<AgendaAppointmentTime & { cancelledAt: number | null }>(`
+    SELECT id, starts_at AS "startsAt", ends_at AS "endsAt", cancelled_at AS "cancelledAt" FROM @agenda_appointments
+    WHERE business_id = ? AND ends_at > ? AND starts_at < ? ${includeCancelled ? '' : 'AND cancelled_at IS NULL'}
+    ORDER BY starts_at, id`, businessId, from, until);
 
 async function availableSlots(query: Queries, businessId: string, settings: AgendaSettings, now: number, preferredDate?: string | null) {
   const format = datesIn(settings.timeZone);
   const today = localParts(format, now).date;
-  const busy = await busySlots(query, businessId, now, now + (horizon + 2) * day);
+  const busy = await slotsInRange(query, businessId, now, now + (horizon + 2) * day);
   const closed = new Set((await closedDates(query, businessId, today)).map(row => row.date));
   const slots: Slot[] = [];
   for (let i = 0; i <= horizon; i++) {
@@ -151,7 +155,7 @@ const dateLabel = (at: number, timeZone: string) => new Intl.DateTimeFormat('es-
   timeZone, weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: false,
 }).format(at);
 async function confirmation(query: Queries, businessId: string, slot: Reservation, includeLocation: boolean) {
-  const text = `Tu cita está confirmada para el ${dateLabel(slot.startsAt, slot.timeZone)} (hora local de la clínica).`;
+  const text = `Tu reserva está confirmada para el ${dateLabel(slot.startsAt, slot.timeZone)} (hora local del negocio).`;
   if (!includeLocation) return reply(text);
   const { content: { address, googleMapsUrl } } = await readKnowledge(query, businessId);
   const location = [address && `Dirección: ${address}`, googleMapsUrl && `Google Maps: ${googleMapsUrl}`].filter(Boolean);
@@ -160,7 +164,7 @@ async function confirmation(query: Queries, businessId: string, slot: Reservatio
 
 function offerMessage(slots: Slot[], timeZone: string) {
   const choices = slots.map((slot, index) => `${index + 1}. ${dateLabel(slot.startsAt, timeZone)}`);
-  return `Tengo estos horarios para tu cita:\n${choices.join('\n')}\n\nResponde con el número del horario que prefieres.`;
+  return `Tengo estos horarios disponibles:\n${choices.join('\n')}\n\nResponde con el número del horario que prefieres.`;
 }
 
 async function offer(tx: Queries, job: AssistantJob, settings: AgendaSettings, now: number, preferredDate?: string | null) {
@@ -194,20 +198,22 @@ export function agenda(db: Database) {
       const end = shiftAgendaDate(start, 7);
       const from = Date.parse(`${start}T00:00:00Z`) - day;
       const until = Date.parse(`${end}T00:00:00Z`) + day;
-      const [busy, blocks] = await Promise.all([
-        busySlots(db, businessId, from, until),
+      const [appointments, blocks] = await Promise.all([
+        slotsInRange(db, businessId, from, until, true),
         db.all<{ date: string }>(`SELECT local_date AS date FROM @agenda_closed_dates
           WHERE business_id = ? AND local_date >= ? AND local_date < ?`, businessId, start, end),
       ]);
       const closed = new Set(blocks.map(block => block.date));
-      const occupiedDates = busy.map(slot => ({ slot,
+      const appointmentDates = appointments.map(({ cancelledAt, ...slot }) => ({ slot, cancelledAt,
         first: localParts(format, slot.startsAt).date, last: localParts(format, slot.endsAt - 1).date }));
       const days = Array.from({ length: 7 }, (_, index): AgendaCalendarDay => {
         const date = shiftAgendaDate(start, index);
         const status = closed.has(date) ? 'blocked' : worksOn(settings, date) ? 'open' : 'closed';
-        const occupied = occupiedDates.filter(({ first, last }) => first <= date && date <= last).map(({ slot }) => slot);
+        const visits = appointmentDates.filter(({ first, last }) => first <= date && date <= last);
+        const occupied = visits.filter(({ cancelledAt }) => cancelledAt === null).map(({ slot }) => slot);
+        const cancelled = visits.filter(({ cancelledAt }) => cancelledAt !== null).map(({ slot }) => slot);
         const available = status === 'open' && date >= today ? [...slotsOn(date, settings, format, now, occupied)] : [];
-        return { date, status, available, occupied };
+        return { date, status, available, occupied, cancelled };
       });
       return { today, timeZone, days };
     },
@@ -222,6 +228,26 @@ export function agenda(db: Database) {
         WHERE business_id = ? AND conversation_id = ? AND expires_at < ?`,
       job.businessId, job.conversationId, job.inboundAt + offerLifetime + 1000);
       return offer ? { type: 'choose', code: offer.code, option: Number(number[1]) } : null;
+    },
+    async customer(businessId: string, appointmentId: string, before: string | null): Promise<AgendaCustomer> {
+      const contact = await db.get<{ conversationId: string; name: string; phone: string | null }>(`
+        SELECT c.id AS "conversationId", c.contact_name AS name, c.contact_phone AS phone
+        FROM @agenda_appointments a JOIN @conversations c ON c.business_id = a.business_id AND c.id = a.conversation_id
+        WHERE a.business_id = ? AND a.id = ?`, businessId, appointmentId);
+      if (!contact) throw new AccountError(404, 'No se encontró la ficha del cliente.');
+      const { conversationId, name, phone } = contact;
+      const cursor = before ? await db.get<Pick<AgendaAppointmentTime, 'id' | 'startsAt'>>(`
+        SELECT id, starts_at AS "startsAt" FROM @agenda_appointments WHERE business_id = ? AND conversation_id = ? AND id = ?`,
+      businessId, conversationId, before) : undefined;
+      if (before && !cursor) throw new AccountError(404, 'No se encontró esta página del historial.');
+      const rows = await db.all<AgendaCustomerAppointment>(`
+        SELECT id, starts_at AS "startsAt", ends_at AS "endsAt", time_zone AS "timeZone",
+          CASE WHEN cancelled_at IS NOT NULL THEN 'cancelled' WHEN ends_at <= ? THEN 'past' ELSE 'scheduled' END AS status
+        FROM @agenda_appointments WHERE business_id = ? AND conversation_id = ?
+        ${cursor ? 'AND (starts_at, id) < (?, ?)' : ''} ORDER BY starts_at DESC, id DESC LIMIT ?`,
+      Date.now(), businessId, conversationId, ...(cursor ? [cursor.startsAt, cursor.id] : []), customerPageSize + 1);
+      const appointments = rows.slice(0, customerPageSize);
+      return { name, phone, appointments, next: rows[customerPageSize] ? rows[customerPageSize - 1].id : null };
     },
     async report(businessId: string): Promise<AgendaReport> {
       const settings = await read(db, businessId);
@@ -262,11 +288,11 @@ export function agenda(db: Database) {
       const { businessId, conversationId, messageId } = job;
       const settings = await read(tx, businessId);
       if (!await admitAssistantConversation(tx, businessId, conversationId, now)) throw new AccountError(429, 'El negocio alcanzó su cupo de IA.');
-      if (!settings.enabled) return reply('Le pediré al equipo que te ayude con la cita.', true);
+      if (!settings.enabled) return reply('Le pediré al equipo que te ayude con la reserva.', true);
       const previous = await tx.get<Reservation>(`SELECT starts_at AS "startsAt", ends_at AS "endsAt", time_zone AS "timeZone"
         FROM @agenda_appointments WHERE business_id = ? AND conversation_id = ? AND cancelled_at IS NULL AND starts_at > ?
         ORDER BY starts_at LIMIT 1`, businessId, conversationId, now);
-      if (previous) return reply(`Ya tienes una cita confirmada para el ${dateLabel(previous.startsAt, previous.timeZone)}. Para cambiarla, puedes pedir apoyo al equipo.`);
+      if (previous) return reply(`Ya tienes una reserva confirmada para el ${dateLabel(previous.startsAt, previous.timeZone)}. Para cambiarla, puedes pedir apoyo al equipo.`);
       if (action.type === 'offer') return offer(tx, job, settings, now, action.date);
       const choice = await tx.get<{ code: string; slots: string; expires: number }>(`SELECT code, slots, expires_at AS expires
         FROM @agenda_offers WHERE business_id = ? AND conversation_id = ?`, businessId, conversationId);
