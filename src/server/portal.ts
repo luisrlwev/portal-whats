@@ -499,6 +499,12 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
       if (pathname === '/api/agenda' || pathname.startsWith('/api/agenda/')) {
         if (account.role !== 'member') throw new HttpError(403, 'Esta agenda pertenece al equipo del negocio.');
         if (method === 'GET' && pathname === '/api/agenda') return json(res, await store.agenda.report(businessId));
+        if (method === 'GET' && pathname === '/api/agenda/calendar') {
+          const date = url.searchParams.get('date');
+          const valid = agendaDate(date);
+          if (date !== null && (!valid || valid < '0001-01-08' || valid > '9999-12-24')) throw new HttpError(400, 'Selecciona una fecha válida.');
+          return json(res, await store.agenda.calendar(businessId, valid ?? undefined));
+        }
         if (!account.owner) throw new HttpError(403, 'Solo el dueño puede administrar la agenda.');
         const actor = { id: account.id, businessId };
         if (method === 'PUT' && pathname === '/api/agenda/settings') {

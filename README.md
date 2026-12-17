@@ -107,7 +107,7 @@ Cada conversación puede quedar **Abierta**, **En seguimiento** o **Resuelta**. 
 
 ## Agenda propia
 
-El dueño entra a **Agenda → Disponibilidad** y define los días de atención, el horario, la duración de la cita y la zona horaria. Puede bloquear fechas y activar las reservas por WhatsApp. Esta primera versión usa un horario y una agenda por negocio. El equipo puede consultar las próximas citas.
+En **Agenda → Calendario**, el equipo puede recorrer las semanas y elegir un día para consultar sus horarios libres, ocupados y bloqueados. En **Próximas citas** puede consultar el contacto y el estado de la confirmación. El dueño puede bloquear y desbloquear días desde el calendario, o usar **Disponibilidad** para definir los días de atención, el horario, la duración de la cita, la zona horaria y las reservas por WhatsApp. Cada negocio tiene su propia agenda.
 
 Con WhatsApp conectado y la atención automática activa, el asistente interpreta las solicitudes de cita y consulta la agenda del negocio. Ofrece hasta tres horarios numerados en los próximos 14 días. El paciente puede responder «1», «2» o «3» según la lista de su conversación, que vence en 15 minutos. Al recibir el número, el portal verifica la disponibilidad y guarda la cita y su confirmación en una sola transacción. Si otro contacto ya reservó, ofrece opciones nuevas. El portal limita el piloto a una cita futura activa por conversación.
 

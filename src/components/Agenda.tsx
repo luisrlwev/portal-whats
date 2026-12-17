@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { agendaDays } from '../agenda.ts';
 import type { AgendaReport, AgendaSettings, Appointment } from '../agenda.ts';
 import { request, wasAborted } from '../client/api.ts';
+import { AgendaCalendar } from './AgendaCalendar.tsx';
 
 function appointmentDate(appointment: Appointment) {
   const format = new Intl.DateTimeFormat('es-MX', {
@@ -27,6 +28,8 @@ export function Agenda({ owner, report, clearError }: { owner: boolean; report: 
   const [notice, setNotice] = useState('');
   const [date, setDate] = useState('');
   const [cancelling, setCancelling] = useState<string | null>(null);
+  const [view, setView] = useState<'calendar' | 'appointments' | 'settings'>('calendar');
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -46,6 +49,7 @@ export function Agenda({ owner, report, clearError }: { owner: boolean; report: 
     try {
       const next = await request<AgendaReport>(path, method, input);
       setData(next);
+      setRefreshKey(key => key + 1);
       if (path.endsWith('/settings')) setSettings(next.settings);
       setNotice(message);
       return true;
@@ -57,7 +61,10 @@ export function Agenda({ owner, report, clearError }: { owner: boolean; report: 
     if (busy) return;
     setBusy(true);
     clearError();
-    try { setData(await request<AgendaReport>('/agenda')); }
+    try {
+      setData(await request<AgendaReport>('/agenda'));
+      setRefreshKey(key => key + 1);
+    }
     catch (error) { report(error); }
     finally { setBusy(false); }
   }
@@ -74,11 +81,22 @@ export function Agenda({ owner, report, clearError }: { owner: boolean; report: 
   if (loading) return <p role="status">Cargando agenda…</p>;
   if (!data || !settings) return <p>No se pudo cargar la agenda.</p>;
   return <div className="agenda-layout">
-    <section className="admin-card" aria-labelledby="agenda-appointments">
-      <header className="usage-toolbar">
-        <div><h2 id="agenda-appointments">Próximas citas</h2><p>{data.settings.enabled ? 'Las reservas por WhatsApp están activas.' : 'Las reservas por WhatsApp están pausadas.'}</p></div>
-        <button type="button" className="secondary" disabled={busy} onClick={() => void refresh()}>Actualizar</button>
-      </header>
+    <div className="usage-toolbar">
+      <div className="agenda-views" aria-label="Vista de la agenda" role="group">
+        <button type="button" aria-pressed={view === 'calendar'} onClick={() => setView('calendar')}>Calendario</button>
+        <button type="button" aria-pressed={view === 'appointments'} onClick={() => setView('appointments')}>Próximas citas</button>
+        {owner && <button type="button" aria-pressed={view === 'settings'} onClick={() => setView('settings')}>Disponibilidad</button>}
+      </div>
+      <button type="button" className="secondary" disabled={busy} onClick={() => void refresh()}>Actualizar</button>
+    </div>
+    <p className="agenda-booking-status">{data.settings.enabled ? 'Reservas por WhatsApp activas' : 'Reservas por WhatsApp pausadas'}</p>
+    {notice && <p role="status">{notice}</p>}
+    {view === 'calendar' && <section className="admin-card" aria-label="Calendario semanal">
+      <AgendaCalendar refreshKey={refreshKey} busy={busy} report={report} onBlock={owner ? (date, blocked) => {
+        void change('/agenda/closed-date', 'PUT', { date, closed: blocked }, blocked ? 'Fecha bloqueada.' : 'Fecha habilitada.');
+      } : undefined} />
+    </section>}
+    {view === 'appointments' && <section className="admin-card" aria-label="Próximas citas">
       {data.appointments.length ? <ul className="agenda-appointments">
         {data.appointments.map(appointment => <li key={appointment.id}>
           <div><strong>{appointment.contactName || appointment.contactPhone || 'Contacto de WhatsApp'}</strong>
@@ -95,10 +113,8 @@ export function Agenda({ owner, report, clearError }: { owner: boolean; report: 
           </div> : <button type="button" className="secondary" disabled={busy} onClick={() => setCancelling(appointment.id)}>Cancelar cita</button>)}
         </li>)}
       </ul> : <p>Aún no hay citas próximas.</p>}
-      {notice && <p role="status">{notice}</p>}
-    </section>
-    {owner && <section className="admin-card" aria-labelledby="agenda-hours">
-      <h2 id="agenda-hours">Disponibilidad</h2>
+    </section>}
+    {view === 'settings' && owner && <section className="admin-card" aria-label="Disponibilidad">
       <form className="agenda-form" onSubmit={event => {
         event.preventDefault();
         void change('/agenda/settings', 'PUT', settings, 'Disponibilidad guardada.');

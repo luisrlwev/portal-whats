@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { defaultAgenda } from '../agenda.ts';
-import type { AgendaReport, AgendaSettings, Appointment } from '../agenda.ts';
+import { defaultAgenda, shiftAgendaDate } from '../agenda.ts';
+import type { AgendaCalendarDay, AgendaCalendarWeek, AgendaReport, AgendaSettings, AgendaTimeRange, Appointment } from '../agenda.ts';
 import { AccountError, requireOwner } from './accounts.ts';
 import type { Database, Queries } from './database.ts';
 import { admitAssistantConversation } from './assistant-quota.ts';
@@ -34,7 +34,7 @@ const minute = 60_000;
 const horizon = 14;
 const offerLifetime = 15 * minute;
 type Owner = { businessId: string; id: string };
-type Slot = { startsAt: number; endsAt: number };
+type Slot = AgendaTimeRange;
 type Reservation = Slot & { timeZone: string };
 
 function minuteOfDay(time: string) {
@@ -107,23 +107,37 @@ function matchesHours(settings: AgendaSettings, format: Intl.DateTimeFormat, slo
     ends.minute - starts.minute === settings.duration && (starts.minute - opens) % settings.duration === 0;
 }
 
+function worksOn(settings: AgendaSettings, date: string) {
+  return settings.weekdays.includes(new Date(`${date}T00:00:00Z`).getUTCDay());
+}
+
+function* slotsOn(date: string, settings: AgendaSettings, format: Intl.DateTimeFormat, now: number, busy: Slot[]) {
+  const closes = minuteOfDay(settings.closes);
+  for (let m = minuteOfDay(settings.opens); m + settings.duration <= closes; m += settings.duration) {
+    const startsAt = localInstant(format, date, m);
+    if (startsAt === null || startsAt <= now) continue;
+    const slot = { startsAt, endsAt: startsAt + settings.duration * minute };
+    if (matchesHours(settings, format, slot) && !busy.some(item => item.startsAt < slot.endsAt && item.endsAt > slot.startsAt)) yield slot;
+  }
+}
+
+const busySlots = (query: Queries, businessId: string, from: number, until: number) =>
+  query.all<Slot>(`SELECT starts_at AS "startsAt", ends_at AS "endsAt" FROM @agenda_appointments
+    WHERE business_id = ? AND cancelled_at IS NULL AND ends_at > ? AND starts_at < ? ORDER BY starts_at`, businessId, from, until);
+
 async function availableSlots(query: Queries, businessId: string, settings: AgendaSettings, now: number, preferredDate?: string | null) {
   const format = datesIn(settings.timeZone);
   const today = localParts(format, now).date;
-  const start = Date.parse(`${today}T00:00:00Z`);
-  const busy = await query.all<Slot>(`SELECT starts_at AS "startsAt", ends_at AS "endsAt" FROM @agenda_appointments
-    WHERE business_id = ? AND cancelled_at IS NULL AND ends_at > ? AND starts_at < ?`, businessId, now, now + (horizon + 2) * day);
+  const busy = await busySlots(query, businessId, now, now + (horizon + 2) * day);
   const closed = new Set((await closedDates(query, businessId, today)).map(row => row.date));
   const slots: Slot[] = [];
-  for (let i = 0; i <= horizon && slots.length < 3; i++) {
-    const date = new Date(start + i * day).toISOString().slice(0, 10);
+  for (let i = 0; i <= horizon; i++) {
+    const date = shiftAgendaDate(today, i);
     if (closed.has(date) || (preferredDate && date !== preferredDate)) continue;
-    if (!settings.weekdays.includes(new Date(start + i * day).getUTCDay())) continue;
-    for (let m = minuteOfDay(settings.opens); m + settings.duration <= minuteOfDay(settings.closes) && slots.length < 3; m += settings.duration) {
-      const startsAt = localInstant(format, date, m);
-      if (startsAt === null || startsAt <= now) continue;
-      const slot = { startsAt, endsAt: startsAt + settings.duration * minute };
-      if (matchesHours(settings, format, slot) && !busy.some(item => item.startsAt < slot.endsAt && item.endsAt > slot.startsAt)) slots.push(slot);
+    if (!worksOn(settings, date)) continue;
+    for (const slot of slotsOn(date, settings, format, now, busy)) {
+      slots.push(slot);
+      if (slots.length === 3) return slots;
     }
   }
   return slots;
@@ -160,6 +174,35 @@ export type AgendaAction = { type: 'offer'; date?: string | null } | { type: 'ch
 export function agenda(db: Database) {
   return {
     settings: (businessId: string) => read(db, businessId),
+    async calendar(businessId: string, date?: string): Promise<AgendaCalendarWeek> {
+      const settings = await read(db, businessId);
+      const { timeZone } = settings;
+      const format = datesIn(timeZone);
+      const now = Date.now();
+      const today = localParts(format, now).date;
+      const reference = date ?? today;
+      const weekday = new Date(`${reference}T00:00:00Z`).getUTCDay();
+      const start = shiftAgendaDate(reference, -((weekday + 6) % 7));
+      const end = shiftAgendaDate(start, 7);
+      const from = Date.parse(`${start}T00:00:00Z`) - day;
+      const until = Date.parse(`${end}T00:00:00Z`) + day;
+      const [busy, blocks] = await Promise.all([
+        busySlots(db, businessId, from, until),
+        db.all<{ date: string }>(`SELECT local_date AS date FROM @agenda_closed_dates
+          WHERE business_id = ? AND local_date >= ? AND local_date < ?`, businessId, start, end),
+      ]);
+      const closed = new Set(blocks.map(block => block.date));
+      const occupiedDates = busy.map(slot => ({ slot,
+        first: localParts(format, slot.startsAt).date, last: localParts(format, slot.endsAt - 1).date }));
+      const days = Array.from({ length: 7 }, (_, index): AgendaCalendarDay => {
+        const date = shiftAgendaDate(start, index);
+        const status = closed.has(date) ? 'blocked' : worksOn(settings, date) ? 'open' : 'closed';
+        const occupied = occupiedDates.filter(({ first, last }) => first <= date && date <= last).map(({ slot }) => slot);
+        const available = status === 'open' && date >= today ? [...slotsOn(date, settings, format, now, occupied)] : [];
+        return { date, status, available, occupied };
+      });
+      return { today, timeZone, days };
+    },
     async choice(job: AssistantJob, text: string): Promise<AgendaAction | null> {
       const legacy = /^CITA\s+([A-F0-9]{6})-([1-3])[.!]?$/i.exec(text);
       if (legacy) return { type: 'choose', code: legacy[1].toUpperCase(), option: Number(legacy[2]) };

@@ -36,3 +36,27 @@ export interface AgendaReport {
   appointments: Appointment[];
   closedDates: string[];
 }
+
+export interface AgendaTimeRange {
+  startsAt: number;
+  endsAt: number;
+}
+
+export interface AgendaCalendarDay {
+  date: string;
+  status: 'open' | 'blocked' | 'closed';
+  available: AgendaTimeRange[];
+  occupied: AgendaTimeRange[];
+}
+
+export interface AgendaCalendarWeek {
+  today: string;
+  timeZone: string;
+  days: AgendaCalendarDay[];
+}
+
+export function shiftAgendaDate(date: string, days: number) {
+  const value = new Date(`${date}T00:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}

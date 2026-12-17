@@ -85,10 +85,17 @@ test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble rese
   const settings = { ...defaultAgenda, enabled: true, weekdays: [0, 1, 2, 3, 4, 5, 6] };
   const write = (path, cookie, body, expected = 200, method = 'PUT') => request(`/agenda/${path}`, { cookie, method, body, expected });
   const agenda = async cookie => (await request('/agenda', { cookie })).data;
+  const calendar = async (cookie, date = tomorrow) => (await request(`/agenda/calendar?date=${date}`, { cookie })).data;
+  const calendarDay = async cookie => (await calendar(cookie)).days.find(day => day.date === tomorrow);
   await write('settings', ownerA, settings);
   assert.equal((await agenda(ownerB)).settings.enabled, false);
   await write('settings', ownerB, { ...settings, closes: '09:30' });
   await write('settings', ownerA, { ...settings, timeZone: 'zona-no-válida' }, 400);
+  await request('/agenda/calendar?date=2026-02-30', { cookie: ownerA, expected: 400 });
+  const week = await calendar(ownerA);
+  assert.equal(week.timeZone, settings.timeZone);
+  assert.equal(week.days.length, 7);
+  assert.equal(new Date(`${week.days[0].date}T00:00:00Z`).getUTCDay(), 1);
 
   const memberAddress = 'equipo@ejemplo.example';
   const { data: invite } = await request('/team/invitations', { cookie: ownerA, method: 'POST', body: { email: memberAddress }, expected: 201 });
@@ -96,6 +103,8 @@ test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble rese
   const member = await login({ email: memberAddress });
   await write('settings', member, settings, 403);
   assert.equal((await agenda(member)).settings.enabled, true);
+  const availableBeforeBooking = (await calendarDay(member)).available;
+  assert.equal(availableBeforeBooking.length, 16);
 
   function inbound(business, from, body) {
     return { id: business.wabaId, changes: [{ field: 'messages', value: { metadata: { phone_number_id: business.phoneId },
@@ -126,6 +135,10 @@ test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble rese
   assert.equal(deliveries.filter(item => item.businessId === 'a' && item.text.includes('Tu cita está confirmada')).length, 1);
   assert.ok(deliveries.some(item => item.businessId === 'a' && item.text.includes('Ese horario ya no está disponible')));
   assert.equal((await agenda(ownerB)).appointments.length, 0);
+  assert.deepEqual((await calendarDay(ownerA)).occupied, [availableBeforeBooking[0]]);
+  assert.deepEqual((await calendarDay(ownerA)).available, availableBeforeBooking.slice(1));
+  assert.deepEqual((await calendarDay(ownerB)).occupied, []);
+  assert.deepEqual((await calendarDay(ownerB)).available, [availableBeforeBooking[0]]);
   await webhook(inbound(b, phone1, '2'));
   assert.match(sentTo(b, phone1), /Esa opción no aparece en la lista/);
   assert.equal((await agenda(ownerB)).appointments.length, 0);
@@ -133,12 +146,18 @@ test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble rese
   const [appointmentB] = (await agenda(ownerB)).appointments;
   assert.equal(appointmentB.startsAt, appointmentsA[0].startsAt);
   assert.equal(appointmentB.confirmation, 'accepted');
+  await write('closed-date', ownerB, { date: tomorrow, closed: true });
+  assert.deepEqual(await calendarDay(ownerB), { date: tomorrow, status: 'blocked', available: [], occupied: [availableBeforeBooking[0]] });
   await write('cancel', ownerA, { id: appointmentB.id }, 404, 'POST');
   await write('cancel', ownerA, { id: appointmentsA[0].id }, 200, 'POST');
   assert.equal((await agenda(ownerA)).appointments.length, 0);
+  assert.deepEqual((await calendarDay(ownerA)).available, availableBeforeBooking);
 
   await write('closed-date', ownerA, { date: tomorrow, closed: true });
+  assert.deepEqual(await calendarDay(ownerA), { date: tomorrow, status: 'blocked', available: [], occupied: [] });
   await webhook(ask(a, phone1));
   assert.match(sentTo(a, phone1), /No encuentro horarios/);
   assert.equal((await agenda(ownerB)).appointments.length, 1);
+  await write('closed-date', ownerA, { date: tomorrow, closed: false });
+  assert.deepEqual((await calendarDay(ownerA)).available, availableBeforeBooking);
 });
