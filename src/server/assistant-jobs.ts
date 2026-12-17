@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { findBusinessSuspension, requireOwner } from './accounts.ts';
 import type { Database, Queries } from './database.ts';
-import { assistantContextLimit, assistantContextMessageLimit } from '../types.ts';
+import { assistantContextLimit } from '../types.ts';
 import type { AssistantMessage } from '../types.ts';
 
 export const assistantSchema = `
@@ -17,9 +17,10 @@ export const assistantSchema = `
   );
 `;
 
-const leaseDuration = 45_000;
+const leaseDuration = 60_000;
 const jobLifetime = 15 * 60_000;
 export interface AssistantJob { businessId: string; conversationId: string; messageId: string; inboundAt: number; lease: string }
+type AssistantInput = { id: string; direction: AssistantMessage['direction']; kind: string; body: string | null; mediaId: string | null };
 
 // A missing preference uses automatic replies. Only an explicit opt-out disables them.
 const allowsAutomaticReplies = (businessId: string) => `NOT EXISTS (
@@ -37,9 +38,12 @@ export async function isAssistantJobCurrent(query: Queries, job: AssistantJob) {
 }
 
 export function assistantJobs(db: Database) {
-  function finish(query: Queries, job: AssistantJob) {
-    return query.run(`DELETE FROM @assistant_jobs WHERE business_id = ? AND conversation_id = ? AND message_id = ? AND lease = ?`,
-      job.businessId, job.conversationId, job.messageId, job.lease);
+  async function finish(query: Queries, job: AssistantJob) {
+    if (await query.run(`DELETE FROM @assistant_jobs WHERE business_id = ? AND conversation_id = ? AND message_id = ? AND lease = ?`,
+      job.businessId, job.conversationId, job.messageId, job.lease)) return false;
+    // A newer message can replace the job while the original worker still holds the lease.
+    return Boolean(await query.run(`UPDATE @assistant_jobs SET lease = NULL, lease_until = 0
+      WHERE business_id = ? AND conversation_id = ? AND lease = ?`, job.businessId, job.conversationId, job.lease));
   }
 
   return {
@@ -59,7 +63,7 @@ export function assistantJobs(db: Database) {
       await query.run(`INSERT INTO @assistant_jobs AS current_job (business_id, conversation_id, message_id, inbound_at, queued_at)
         SELECT ?, ?, ?, ?, ? WHERE ${allowsAutomaticReplies('?')}
         ON CONFLICT (business_id, conversation_id) DO UPDATE SET message_id = excluded.message_id, inbound_at = excluded.inbound_at,
-          queued_at = excluded.queued_at, lease = NULL, lease_until = 0 WHERE excluded.inbound_at >= current_job.inbound_at`,
+          queued_at = excluded.queued_at WHERE excluded.inbound_at >= current_job.inbound_at`,
       businessId, conversationId, messageId, inboundAt, Date.now(), businessId);
     },
     pending(businessId: string) {
@@ -82,14 +86,23 @@ export function assistantJobs(db: Database) {
     },
     current: isAssistantJobCurrent,
     async input(job: AssistantJob) {
-      const message = await db.get<{ body: string | null }>(`SELECT body FROM @messages WHERE business_id = ? AND conversation_id = ? AND id = ?`,
+      const message = await db.get<AssistantInput>(`SELECT id, direction, kind, body, media_id AS "mediaId"
+        FROM @messages WHERE business_id = ? AND conversation_id = ? AND id = ?`,
         job.businessId, job.conversationId, job.messageId);
-      const question = message?.body?.trim();
-      if (!question) return;
-      const context = await db.all<AssistantMessage>(`SELECT direction, body FROM @messages
-        WHERE business_id = ? AND conversation_id = ? AND occurred_at <= ? AND id <> ? AND kind = 'text' AND body IS NOT NULL
-        ORDER BY occurred_at DESC, id DESC LIMIT ?`, job.businessId, job.conversationId, job.inboundAt, job.messageId, assistantContextLimit);
-      return { question, context: context.reverse().map(item => ({ ...item, body: item.body.slice(0, assistantContextMessageLimit) })) };
+      if (!message) return;
+      const context = await db.all<AssistantInput>(`SELECT m.id, m.direction, m.kind, m.body, m.media_id AS "mediaId" FROM @messages m
+        WHERE m.business_id = ? AND m.conversation_id = ? AND m.occurred_at <= ? AND m.id <> ? AND (
+          (m.kind IN ('text', 'audio') AND m.body IS NOT NULL) OR
+          (m.kind = 'audio' AND m.direction = 'in' AND m.media_id IS NOT NULL AND m.occurred_at >= ? AND NOT EXISTS (
+            SELECT 1 FROM @messages response WHERE response.business_id = m.business_id AND response.conversation_id = m.conversation_id
+              AND response.direction = 'out' AND response.status <> 'failed' AND response.occurred_at > m.occurred_at))
+        ) ORDER BY m.occurred_at DESC, m.id DESC LIMIT ?`,
+      job.businessId, job.conversationId, job.inboundAt, job.messageId, Date.now() - jobLifetime, assistantContextLimit);
+      return { message, context: context.reverse() };
+    },
+    saveTranscript(job: AssistantJob, messageId: string, transcript: string) {
+      return db.run(`UPDATE @messages SET body = ? WHERE business_id = ? AND conversation_id = ? AND id = ?
+        AND direction = 'in' AND kind = 'audio' AND media_id IS NOT NULL AND body IS NULL`, transcript, job.businessId, job.conversationId, messageId);
     },
     handoff(job: AssistantJob) {
       return db.transaction(async tx => {
@@ -98,6 +111,6 @@ export function assistantJobs(db: Database) {
           Date.now(), job.businessId, job.conversationId);
       });
     },
-    finish: (job: AssistantJob) => finish(db, job),
+    finish: (job: AssistantJob) => db.transaction(tx => finish(tx, job)),
   };
 }

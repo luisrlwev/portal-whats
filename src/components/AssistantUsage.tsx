@@ -7,7 +7,7 @@ const number = new Intl.NumberFormat('es-MX');
 const dollars = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'USD', currencyDisplay: 'code', maximumFractionDigits: 8 });
 
 function Cost({ row }: { row: AssistantUsageRow }) {
-  const total = row.previewRequests + row.automaticRequests;
+  const total = row.previewRequests + row.automaticRequests + row.transcriptionRequests;
   if (total > 0 && row.unpricedRequests === total) return <span>Por estimar</span>;
   return <>{dollars.format(row.estimatedNanoUsd / 1_000_000_000)}
     {row.unpricedRequests > 0 && <small>{number.format(row.unpricedRequests)} por estimar</small>}</>;
@@ -15,7 +15,7 @@ function Cost({ row }: { row: AssistantUsageRow }) {
 
 function counts(row: AssistantUsageRow) {
   return <>
-    <td>{number.format(row.previewRequests)}</td><td>{number.format(row.automaticRequests)}</td>
+    <td>{number.format(row.previewRequests)}</td><td>{number.format(row.automaticRequests)}</td><td>{number.format(row.transcriptionRequests)}</td>
     <td>{number.format(row.inputTokens)}</td><td>{number.format(row.cachedTokens)}</td><td>{number.format(row.outputTokens)}</td>
     <td><Cost row={row} /></td>
   </>;
@@ -113,10 +113,11 @@ function AssistantCosts({ report, clearError }: Props) {
   }, [month, report]);
 
   const total = rows?.reduce((sum, row) => ({ ...sum, previewRequests: sum.previewRequests + row.previewRequests,
-    automaticRequests: sum.automaticRequests + row.automaticRequests, inputTokens: sum.inputTokens + row.inputTokens,
+    automaticRequests: sum.automaticRequests + row.automaticRequests, transcriptionRequests: sum.transcriptionRequests + row.transcriptionRequests,
+    inputTokens: sum.inputTokens + row.inputTokens,
     cachedTokens: sum.cachedTokens + row.cachedTokens, outputTokens: sum.outputTokens + row.outputTokens,
     estimatedNanoUsd: sum.estimatedNanoUsd + row.estimatedNanoUsd, unpricedRequests: sum.unpricedRequests + row.unpricedRequests,
-  }), { businessId: '', name: 'Total', previewRequests: 0, automaticRequests: 0, inputTokens: 0,
+  }), { businessId: '', name: 'Total', previewRequests: 0, automaticRequests: 0, transcriptionRequests: 0, inputTokens: 0,
     cachedTokens: 0, outputTokens: 0, estimatedNanoUsd: 0, unpricedRequests: 0 });
 
   return <section className="admin-card usage-report" aria-label="Uso de OpenAI">
@@ -126,7 +127,7 @@ function AssistantCosts({ report, clearError }: Props) {
     {loading ? <p role="status">Consultando consumo…</p> : rows?.length ? <>
       <div className="usage-table-wrap" role="region" aria-label="Consumo por negocio" tabIndex={0}>
         <table className="usage-table">
-          <thead><tr><th scope="col">Negocio</th><th scope="col">Pruebas</th><th scope="col">Automáticas</th>
+          <thead><tr><th scope="col">Negocio</th><th scope="col">Pruebas</th><th scope="col">Automáticas</th><th scope="col">Transcripciones</th>
             <th scope="col">Tokens de entrada</th><th scope="col">En caché</th><th scope="col">Tokens de salida</th><th scope="col">Gasto estimado</th></tr></thead>
           <tbody>{rows.map(row => <tr key={row.businessId}><th scope="row">{row.name}</th>{counts(row)}</tr>)}</tbody>
           {total && <tfoot><tr><th scope="row">{total.name}</th>{counts(total)}</tr></tfoot>}

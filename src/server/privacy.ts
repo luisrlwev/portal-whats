@@ -5,7 +5,7 @@ function loadPrivacyDetails(): PrivacyDetails | null {
   const responsibleName = process.env.PORTAL_PRIVACY_RESPONSIBLE_NAME?.trim();
   const publicAddress = process.env.PORTAL_PRIVACY_ADDRESS?.trim();
   if (!responsibleName || !publicAddress) return null;
-  return { responsibleName, publicAddress, contactEmail: 'hola@hagopaginasweb.com', publishedOn: '16 de diciembre de 2026' };
+  return { responsibleName, publicAddress, contactEmail: 'hola@hagopaginasweb.com', publishedOn: '17 de diciembre de 2026' };
 }
 
 export const getPrivacyDetails: GetStaticProps<{ details: PrivacyDetails }> = async () => {

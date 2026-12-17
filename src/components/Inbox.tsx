@@ -379,6 +379,7 @@ function ConversationTracking({ work, team, busy, notice, onChange }: {
 
 function ChatMessage({ message }: { message: Message }) {
   return <div className={`message ${message.direction}`}>
+    {message.kind === 'audio' && message.body && <small>Transcripción de audio</small>}
     <p><LinkedText text={message.body || media[message.kind] || 'Mensaje sin texto'} /></p>
     <time dateTime={new Date(message.occurred_at).toISOString()}>{[message.author === 'ai' ? 'IA' : '', fullDate.format(message.occurred_at), delivery[message.status]].filter(Boolean).join(' · ')}</time>
   </div>;

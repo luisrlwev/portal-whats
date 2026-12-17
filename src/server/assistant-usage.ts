@@ -49,11 +49,11 @@ export function measureAssistantUsage(result: Record<string, unknown>, requested
 
 export function assistantUsage(db: Database) {
   return {
-    async start(scope: AssistantUsageScope, model: string) {
+    async start(scope: AssistantUsageScope, model: string, operation: 'reply' | 'transcription' = 'reply') {
       const id = randomUUID();
       const record = (query: Queries, businessId: string, requestedAt: number) =>
-        query.run(`INSERT INTO @assistant_usage (id, business_id, requested_at, source, model) VALUES (?, ?, ?, ?, ?)`,
-          id, businessId, requestedAt, scope.source, model);
+        query.run(`INSERT INTO @assistant_usage (id, business_id, requested_at, source, model, operation) VALUES (?, ?, ?, ?, ?, ?)`,
+          id, businessId, requestedAt, scope.source, model, operation);
       if (scope.source === 'preview') await record(db, scope.businessId, Date.now());
       else {
         const { job } = scope;
@@ -73,6 +73,13 @@ export function assistantUsage(db: Database) {
       return db.run(`UPDATE @assistant_usage SET model = ?, input_tokens = ?, cached_tokens = ?, cache_write_tokens = ?,
         output_tokens = ?, estimated_nano_usd = ? WHERE id = ?`, usage.model, usage.input, usage.cached, usage.written, usage.output, usage.estimate, id);
     },
+    recordTranscription(id: string, result: Record<string, unknown>) {
+      const usage = objectFields(result.usage);
+      // GPT-Transcribe is billed at $0.0045 per minute of audio.
+      const estimate = typeof usage.seconds === 'number' ? Math.round(usage.seconds * 75_000) : NaN;
+      if (usage.type !== 'duration' || !Number.isSafeInteger(estimate) || estimate < 0) return;
+      return db.run('UPDATE @assistant_usage SET estimated_nano_usd = ? WHERE id = ?', estimate, id);
+    },
     monthly(month: string) {
       const from = Date.parse(`${month}-01T00:00:00.000Z`);
       const end = new Date(from);
@@ -80,7 +87,8 @@ export function assistantUsage(db: Database) {
       return db.all<AssistantUsageRow>(`
         SELECT b.id AS "businessId", COALESCE(NULLIF(b.name, ''), b.id) AS name,
           CAST(SUM(CASE WHEN u.source = 'preview' THEN 1 ELSE 0 END) AS BIGINT) AS "previewRequests",
-          CAST(SUM(CASE WHEN u.source = 'automatic' THEN 1 ELSE 0 END) AS BIGINT) AS "automaticRequests",
+          CAST(SUM(CASE WHEN u.source = 'automatic' AND u.operation = 'reply' THEN 1 ELSE 0 END) AS BIGINT) AS "automaticRequests",
+          CAST(SUM(CASE WHEN u.operation = 'transcription' THEN 1 ELSE 0 END) AS BIGINT) AS "transcriptionRequests",
           CAST(COALESCE(SUM(u.input_tokens), 0) AS BIGINT) AS "inputTokens",
           CAST(COALESCE(SUM(u.cached_tokens), 0) AS BIGINT) AS "cachedTokens",
           CAST(COALESCE(SUM(u.output_tokens), 0) AS BIGINT) AS "outputTokens",

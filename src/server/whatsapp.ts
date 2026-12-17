@@ -10,6 +10,7 @@ import { decryptToken, isMetaId } from './meta.ts';
 import type { AssistantJob } from './assistant-jobs.ts';
 import { inboxSearch, inboxWorkColumns, inboxWorkJoin, withConversationWork } from './inbox-work.ts';
 import type { InboxWorkRow } from './inbox-work.ts';
+import { downloadWhatsAppAudio } from './whatsapp-audio.ts';
 
 const replyWindow = 24 * 60 * 60 * 1000;
 const confirmed = ['accepted', 'sent', 'delivered', 'read'];
@@ -49,7 +50,15 @@ const shortText = (value: unknown, limit: number) => typeof value === 'string' ?
 
 export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, config: PortalConfig, fetcher: typeof fetch = fetch) {
   const { get, all, transaction } = store;
-  const connections = new Map(config.businesses.filter(business => business.token).map(business => [`${business.wabaId}:${business.phoneId}`, business]));
+  const configured = config.businesses.filter(business => business.token);
+  const connections = new Map(configured.map(business => [`${business.wabaId}:${business.phoneId}`, business]));
+  const configuredByBusiness = new Map(configured.map(business => [business.id, business]));
+  async function credentials(query: Queries, business: Pick<Business, 'id' | 'token' | 'phoneId'>) {
+    const signup = config.meta?.signup;
+    const saved = signup && await store.whatsappConnections.readForSend(query, business.id);
+    return signup && saved ? { phoneId: saved.phoneId, token: decryptToken(saved.encryptedToken, signup.tokenKey, saved) } :
+      { phoneId: business.phoneId, token: business.token };
+  }
   const findConversation = (query: Queries, businessId: string, id: string) =>
     query.get<ConversationRow>('SELECT * FROM @conversations WHERE business_id = ? AND id = ?', businessId, id);
   function findMessage(query: Queries, businessId: string, id: string) {
@@ -106,6 +115,8 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
         !Number.isSafeInteger(at) || at <= 0 || at > now + 5 * 60_000) return;
     if (await query.get('SELECT 1 FROM @messages WHERE business_id = ? AND provider_id = ?', businessId, providerId)) return;
     const body = kind === 'text' ? shortText(objectFields(event.text).body, 4096) : null;
+    const audio = inbound && kind === 'audio';
+    const mediaId = audio ? objectFields(event.audio).id : null;
     const profile = objectFields((userId ? profiles.get(userId) : undefined) ?? (phone ? profiles.get(phone) : undefined));
     const name = shortText(profile.name, 100);
     const username = shortText(profile.username, 100);
@@ -141,9 +152,10 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
       businessId, id, userId ?? phone, name, inboundAt, at, pendingAt, confirmedPhone, userId, username || null);
     }
     const messageId = randomUUID();
-    await query.run(`INSERT INTO @messages (business_id,id,conversation_id,provider_id,direction,kind,body,status,occurred_at)
-      VALUES (?,?,?,?,?,?,?,?,?)`, businessId, messageId, id, providerId, direction, kind, body, inbound ? 'received' : 'sent', at);
-    if (config.ai && inbound && canActOnInbound && body && !handoff && at >= (conversation?.last_inbound_at ?? 0)) {
+    await query.run(`INSERT INTO @messages (business_id,id,conversation_id,provider_id,direction,kind,body,status,occurred_at,media_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`, businessId, messageId, id, providerId, direction, kind, body, inbound ? 'received' : 'sent', at,
+    isMetaId(mediaId) ? mediaId : null);
+    if (config.ai && inbound && canActOnInbound && (body || audio) && !handoff && at >= (conversation?.last_inbound_at ?? 0)) {
       await store.assistantJobs.enqueue(query, businessId, id, messageId, at);
     }
     if (!inbound) await query.run(`UPDATE @conversations SET human_requested_at = NULL
@@ -244,12 +256,7 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
         if (!automatic && existing.body !== body) throw new HttpError(409, 'Ese envío ya pertenece a otro texto.');
         return { message: existing };
       }
-      const saved = config.meta?.signup && await store.whatsappConnections.readForSend(tx, business.id);
-      let { token, phoneId } = business;
-      if (saved && config.meta?.signup) {
-        phoneId = saved.phoneId;
-        token = decryptToken(saved.encryptedToken, config.meta.signup.tokenKey, saved);
-      }
+      const { token, phoneId } = await credentials(tx, business);
       if (!config.demo && (!config.meta || !token || !phoneId)) throw new HttpError(409, 'Conecta el número de WhatsApp de este negocio para enviar mensajes.');
       const now = Date.now();
       if (now - conversation.last_inbound_at >= replyWindow) throw new HttpError(409, 'La ventana de 24 horas cerró. Espera otro mensaje del contacto.');
@@ -306,5 +313,12 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
     });
   }
 
-  return { ingest, inbox, thread, send, simulate };
+  return {
+    ingest, inbox, thread, send, simulate,
+    async downloadAudio(businessId: string, mediaId: string, signal: AbortSignal) {
+      const { token, phoneId } = await credentials(store, configuredByBusiness.get(businessId) ?? { id: businessId, phoneId: '' });
+      if (!config.meta || !token) throw new Error('El negocio no tiene una conexión activa con WhatsApp.');
+      return downloadWhatsAppAudio(config.meta, { token, phoneId }, mediaId, signal, fetcher);
+    },
+  };
 }

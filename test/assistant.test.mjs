@@ -40,10 +40,53 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   } finally { await setup.close(); }
   const modelInputs = [];
   const sent = [];
+  const audioCalls = [];
+  let unexpectedDownload = false;
+  const media = new Map([
+    ['7101', { business: businesses[0], transcript: '¿A qué hora abre Flor de Marea?' }],
+    ['7102', { business: businesses[1], transcript: '¿A qué hora abre Taller Horizonte?' }],
+    ['7103', { business: businesses[0], untrusted: true }],
+    ['7104', { business: businesses[1], transcript: 'Audio con el cupo pausado' }],
+    ['7105', { business: businesses[0], transcript: 'Primera parte de una nota de voz', slow: true }],
+    ['7106', { business: businesses[0], transcript: '' }],
+  ]);
   const background = [];
   let waitForManual;
   let modelRunning;
+  let waitForAudio;
+  let audioRunning;
   const portal = await createPortal(config, { defer: work => background.push(work), async fetcher(url, options) {
+    const endpoint = new URL(url);
+    if (endpoint.hostname === 'media.ejemplo.invalid') {
+      unexpectedDownload = true;
+      return new Response(null, { status: 403 });
+    }
+    if (endpoint.hostname === 'graph.facebook.com' && options.body === undefined) {
+      const id = endpoint.pathname.split('/').at(-1);
+      const note = media.get(id);
+      assert.ok(note);
+      assert.equal(endpoint.searchParams.get('phone_number_id'), note.business.phoneId);
+      assert.equal(options.headers.authorization, `Bearer ${note.business.token}`);
+      return Response.json({ id, mime_type: 'audio/ogg; codecs=opus', file_size: id.length,
+        url: `https://${note.untrusted ? 'media.ejemplo.invalid' : 'lookaside.fbsbx.com'}/whatsapp_business/attachments/?mid=${id}` });
+    }
+    if (endpoint.hostname === 'lookaside.fbsbx.com') {
+      const id = endpoint.searchParams.get('mid');
+      assert.equal(options.headers.authorization, `Bearer ${media.get(id).business.token}`);
+      assert.equal(options.redirect, 'error');
+      return new Response(id, { headers: { 'content-type': 'audio/ogg' } });
+    }
+    if (endpoint.href === 'https://api.openai.com/v1/audio/transcriptions') {
+      assert.equal(options.headers.authorization, 'Bearer openai-fixture');
+      assert.equal(options.body.get('model'), 'gpt-transcribe');
+      const file = options.body.get('file');
+      assert.equal(file.name, 'audio.ogg');
+      const id = await file.text();
+      audioCalls.push(id);
+      const note = media.get(id);
+      if (note.slow) { audioRunning(); await waitForAudio; }
+      return Response.json({ text: note.transcript, usage: { type: 'duration', seconds: 8 } });
+    }
     const payload = JSON.parse(options.body);
     if (url === 'https://api.openai.com/v1/responses') {
       assert.equal(options.headers.authorization, 'Bearer openai-fixture');
@@ -136,6 +179,13 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
       messages: [{ id: randomUUID(), from, timestamp: Math.floor(Date.now() / 1000).toString(), type: 'text', text: { body } }],
     } }] };
   }
+  function audioMessage(business, mediaId, from) {
+    const entry = message(business, '', from);
+    const incoming = entry.changes[0].value.messages[0];
+    delete incoming.text;
+    Object.assign(incoming, { type: 'audio', audio: { id: mediaId, voice: true } });
+    return entry;
+  }
   async function webhook(...entry) {
     const body = { object: 'whatsapp_business_account', entry };
     const signature = `sha256=${createHmac('sha256', appSecret).update(JSON.stringify(body)).digest('hex')}`;
@@ -194,9 +244,9 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   await request('/admin/assistant-usage?month=2026-13', { cookie: admin, status: 400 });
   const month = new Date().toISOString().slice(0, 7);
   const { data: [usageA, usageB] } = await request(`/admin/assistant-usage?month=${month}`, { cookie: admin });
-  assert.deepEqual(usageA, { businessId: 'a', name: a.name, previewRequests: 2, automaticRequests: 4, inputTokens: 7000,
+  assert.deepEqual(usageA, { businessId: 'a', name: a.name, previewRequests: 2, automaticRequests: 4, transcriptionRequests: 0, inputTokens: 7000,
     cachedTokens: 2500, outputTokens: 375, estimatedNanoUsd: 7_062_500, unpricedRequests: 1 });
-  assert.deepEqual(usageB, { businessId: 'b', name: b.name, previewRequests: 2, automaticRequests: 0, inputTokens: 2800,
+  assert.deepEqual(usageB, { businessId: 'b', name: b.name, previewRequests: 2, automaticRequests: 0, transcriptionRequests: 0, inputTokens: 2800,
     cachedTokens: 1000, outputTokens: 150, estimatedNanoUsd: 1_412_500, unpricedRequests: 1 });
   const { data: [old] } = await request('/admin/assistant-usage?month=2000-01', { cookie: admin });
   assert.equal(old.previewRequests + old.automaticRequests, 0);
@@ -293,4 +343,63 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   await webhook(message(b, '¿Me siguen atendiendo?', automatic.contact_phone));
   await drain();
   assert.equal(modelInputs.length, beforeQuota + 2);
+  const outOfQuota = '12025550170';
+  await webhook(audioMessage(b, '7104', outOfQuota));
+  await drain();
+  const blockedAudio = (await request('/conversations?pending=1', { cookie: cookieB })).data.conversations;
+  assert.ok(blockedAudio.some(row => row.contact_phone === outOfQuota));
+  assert.deepEqual(audioCalls, []);
+
+  await setLimit('b', 1000);
+  const voiceContact = '12025550171';
+  const voiceA = audioMessage(a, '7101', voiceContact);
+  const voiceB = audioMessage(b, '7102', voiceContact);
+  const beforeVoices = (await request(quotaPath, { cookie: admin })).data.businesses;
+  const beforeSends = sent.length;
+  await webhook(voiceA, voiceB, voiceA);
+  await drain();
+  await webhook(voiceB);
+  await drain();
+  assert.deepEqual([...audioCalls].sort(), ['7101', '7102']);
+  for (const [business, cookie, id] of [[a, cookieA, '7101'], [b, cookieB, '7102']]) {
+    const transcript = media.get(id).transcript;
+    const modelInput = modelInputs.find(input => input.question === transcript);
+    assert.equal(modelInput.guide.faqs[0].answer, replies[business.id]);
+    const repliesSent = sent.slice(beforeSends).filter(item => item.url.endsWith(`/${business.phoneId}/messages`));
+    assert.equal(repliesSent.length, 1);
+    assert.equal(repliesSent[0].payload.type, 'text');
+    assert.equal(repliesSent[0].payload.text.body, replies[business.id]);
+    const { data: inbox } = await request(`/conversations?q=${encodeURIComponent(transcript)}`, { cookie });
+    const { data: conversation } = await request(`/conversations/${inbox.conversations[0].id}`, { cookie });
+    assert.deepEqual(conversation.messages.filter(item => item.kind === 'audio').map(item => item.body), [transcript]);
+    assert.equal(conversation.messages.some(item => 'media_id' in item), false);
+  }
+  const afterVoices = (await request(quotaPath, { cookie: admin })).data.businesses;
+  assert.deepEqual(afterVoices.map(row => row.used), beforeVoices.map(row => row.used + 1));
+  const { data: audioUsage } = await request('/admin/assistant-usage', { cookie: admin });
+  assert.deepEqual(audioUsage.map(row => row.transcriptionRequests), [1, 1]);
+
+  const unsafeContact = '12025550172';
+  const silentContact = '12025550173';
+  await webhook(audioMessage(a, '7103', unsafeContact), audioMessage(a, '7106', silentContact));
+  await drain();
+  assert.equal(unexpectedDownload, false);
+  assert.ok((await thread(unsafeContact)).conversation.human_requested_at);
+  assert.ok((await thread(silentContact)).conversation.human_requested_at);
+
+  const overlapContact = '12025550174';
+  const started = new Promise(resolve => { audioRunning = resolve; });
+  let release;
+  waitForAudio = new Promise(resolve => { release = resolve; });
+  try {
+    await webhook(audioMessage(a, '7105', overlapContact));
+    await Promise.race([started, new Promise((_, reject) => {
+      setTimeout(() => reject(new Error('No inició la transcripción en segundo plano.')), 5_000).unref();
+    })]);
+    await webhook(message(a, 'Sigue mi nota, ¿qué horarios tienen?', overlapContact));
+  } finally { release(); }
+  await drain();
+  const clustered = modelInputs.find(input => input.question === 'Sigue mi nota, ¿qué horarios tienen?');
+  assert.ok(clustered?.context.some(item => item.body === media.get('7105').transcript));
+  assert.equal(audioCalls.filter(id => id === '7105').length, 1);
 });

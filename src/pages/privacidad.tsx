@@ -23,7 +23,8 @@ export default function PrivacyNotice({ details }: { details: PrivacyDetails }) 
 
     <h2>Proveedores y funciones opcionales</h2>
     <p>Usamos Meta para integrar WhatsApp Business, Vercel para alojar el portal y Prisma Postgres para guardar datos.
-      Cuando el dueño habilita la atención con IA o usa el chat de prueba, el portal envía a OpenAI la pregunta, el contexto reciente y la información de la guía necesaria para generar la respuesta.
+      Cuando la atención con IA está activa o el dueño usa el chat de prueba, el portal envía a OpenAI la pregunta, el contexto reciente y la información de la guía necesaria para generar la respuesta.
+      Para atender una nota de voz con IA, el portal envía el audio a OpenAI para transcribirlo. Guarda el texto en la conversación del negocio y usa esa transcripción para preparar la respuesta.
       Las personas que reciban el enlace de un archivo publicado en las preguntas frecuentes pueden abrirlo.</p>
 
     <h2>Conservación y seguridad</h2>

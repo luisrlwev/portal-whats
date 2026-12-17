@@ -39,6 +39,7 @@ export interface AssistantUsageRow {
   name: string;
   previewRequests: number;
   automaticRequests: number;
+  transcriptionRequests: number;
   inputTokens: number;
   cachedTokens: number;
   outputTokens: number;

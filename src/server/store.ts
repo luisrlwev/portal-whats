@@ -95,6 +95,13 @@ export async function openStore(config: PortalConfig) {
       await exec(assistantUsageSchema);
       await exec(assistantQuotaSchema);
       await exec(faqFilesSchema);
+      if (!await get("SELECT id FROM @portal_migrations WHERE id = 'whatsapp-audio-v1'")) {
+        await exec(`
+          ALTER TABLE @messages ADD COLUMN media_id TEXT;
+          ALTER TABLE @assistant_usage ADD COLUMN operation TEXT NOT NULL DEFAULT 'reply' CHECK (operation IN ('reply', 'transcription'));
+        `);
+        await run("INSERT INTO @portal_migrations VALUES ('whatsapp-audio-v1')");
+      }
       if (!await get("SELECT id FROM @portal_migrations WHERE id = 'message-author-v1'")) {
         const columns = postgres
           ? await all<{ name: string }>("SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'portal_whats' AND table_name = 'messages'")

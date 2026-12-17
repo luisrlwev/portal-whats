@@ -16,6 +16,8 @@ import { conversationWorkInput, inboxOptions, inboxTeam, updateConversationWork 
 import { createMetaClient, decryptToken, encryptToken, isMetaId } from './meta.ts';
 import { whatsappStatus } from './whatsapp-connections.ts';
 import { assistantHandoff, createAssistant } from './assistant.ts';
+import { createTranscriber } from './assistant-transcription.ts';
+import type { AssistantJob } from './assistant-jobs.ts';
 import { faqAttachmentId, faqAttachmentMaxBytes, faqAttachmentPath } from '../faq-attachment.ts';
 import { faqFileType } from './faq-files.ts';
 
@@ -139,6 +141,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
   const whatsapp = createWhatsApp(store, config, fetcher);
   const connections = new Map(config.businesses.map(business => [business.id, business]));
   const assistant = config.ai ? createAssistant(config.ai, config.origin, store.assistantUsage, fetcher) : undefined;
+  const transcribe = config.ai ? createTranscriber(config.ai.apiKey, store.assistantUsage, fetcher) : undefined;
   const signup = config.meta?.signup;
   const meta = config.meta && signup ? createMetaClient({ ...config.meta, signup }, fetcher) : undefined;
   async function refreshWhatsAppHealth(businessId?: string) {
@@ -173,19 +176,40 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
     const pending = await store.assistantJobs.pending(businessId);
     if (!pending.length) return;
     const guide = await store.readKnowledge(businessId, business.name);
+    async function answer(job: AssistantJob) {
+      if (!assistant || !transcribe) return;
+      const input = await store.assistantJobs.input(job);
+      if (!input) return;
+      const { message, context } = input;
+      const audioNotes = [...context, message].filter(item => item.kind === 'audio' && !item.body);
+      const audioDeadline = AbortSignal.timeout(25_000);
+      for (const note of audioNotes) {
+        if (!note.mediaId) throw new Error('La nota de voz no tiene un identificador válido.');
+        if (!await store.assistantJobs.current(store, job)) return;
+        const audio = await whatsapp.downloadAudio(businessId, note.mediaId, audioDeadline);
+        note.body = await transcribe(job, audio, audioDeadline);
+        await store.assistantJobs.saveTranscript(job, note.id, note.body);
+      }
+      const question = message.body?.trim();
+      if (!question) return;
+      const history = context.flatMap<AssistantMessage>(item => item.body ? [{ direction: item.direction, body: item.body.slice(0, assistantContextMessageLimit) }] : []);
+      const handoff = audioNotes.some(note => note.body && wantsPerson(note.body)) ||
+        (message.kind === 'audio' && wantsPerson(question));
+      const result = handoff ? assistantHandoff : await assistant({ job, source: 'automatic' }, guide.content, question, history);
+      const sent = await whatsapp.send(connections.get(businessId) ?? { id: businessId, phoneId: '' }, job.conversationId,
+        { requestId: job.messageId, body: result.reply }, { job, handoff: result.handoff });
+      if (sent?.status === 'failed') await store.assistantJobs.handoff(job);
+    }
     async function respond(conversationId: string) {
-      const job = await store.assistantJobs.claim(businessId, conversationId);
-      if (!job || !assistant) return;
-      try {
-        const input = await store.assistantJobs.input(job);
-        if (!input) return;
-        const result = await assistant({ job, source: 'automatic' }, guide.content, input.question, input.context);
-        const sent = await whatsapp.send(connections.get(businessId) ?? { id: businessId, phoneId: '' }, conversationId,
-          { requestId: job.messageId, body: result.reply }, { job, handoff: result.handoff });
-        if (sent?.status === 'failed') await store.assistantJobs.handoff(job);
-      } catch {
-        await store.assistantJobs.handoff(job);
-      } finally { await store.assistantJobs.finish(job); }
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const job = await store.assistantJobs.claim(businessId, conversationId);
+        if (!job) return;
+        let replaced = false;
+        try { await answer(job); }
+        catch { await store.assistantJobs.handoff(job); }
+        finally { replaced = await store.assistantJobs.finish(job); }
+        if (!replaced) return;
+      }
     }
     for (let index = 0; index < pending.length; index += 3) {
       await Promise.allSettled(pending.slice(index, index + 3).map(item => respond(item.conversationId)));
