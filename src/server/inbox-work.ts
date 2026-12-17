@@ -67,7 +67,7 @@ export async function inboxTeam(query: Queries, businessId: string, viewerId: st
 
 export function conversationWorkInput(value: unknown): ConversationWorkInput {
   const { status, assigneeId, version } = objectFields(value);
-  if (!isWorkStatus(status) || (assigneeId !== null && (typeof assigneeId !== 'string' || !/^(?:legacy:[ab]|[a-f0-9-]{36})$/.test(assigneeId))) ||
+  if (!isWorkStatus(status) || (assigneeId !== null && (typeof assigneeId !== 'string' || !/^(?:legacy:[ab]|(?:legacy:)?[a-f0-9-]{36})$/.test(assigneeId))) ||
       typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0) {
     throw new AccountError(400, 'Revisa el estado y el responsable de la conversación.');
   }

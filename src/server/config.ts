@@ -2,6 +2,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { PortalSetupError } from './startup-error.ts';
 import type { DatabaseConfig, MetaConfig, PortalConfig } from './types.ts';
+import { demoClinic } from '../agenda.ts';
 
 const root = process.cwd();
 
@@ -16,6 +17,7 @@ export function loadConfig({ demo = false, env = process.env } = {}): PortalConf
     businesses: [
       { id: 'a', name: 'Flor de Marea', email: 'flores@piloto.example', password: 'Flores-Piloto-2026!', displayPhone: '+1 202 555 0101', wabaId: '101', phoneId: '201' },
       { id: 'b', name: 'Taller Horizonte', email: 'taller@piloto.example', password: 'Taller-Piloto-2026!', displayPhone: '+1 202 555 0102', wabaId: '102', phoneId: '202' },
+      demoClinic,
     ],
   };
 

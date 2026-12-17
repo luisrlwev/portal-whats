@@ -1,0 +1,143 @@
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { agendaDays } from '../agenda.ts';
+import type { AgendaReport, AgendaSettings, Appointment } from '../agenda.ts';
+import { request, wasAborted } from '../client/api.ts';
+
+function appointmentDate(appointment: Appointment) {
+  const format = new Intl.DateTimeFormat('es-MX', {
+    timeZone: appointment.timeZone, weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: false,
+  });
+  return format.format(appointment.startsAt);
+}
+
+function delivery(status: string | null) {
+  if (['delivered', 'read'].includes(status ?? '')) return 'Confirmación entregada';
+  if (status === 'sent') return 'Confirmación enviada';
+  if (status === 'accepted') return 'Confirmación aceptada por WhatsApp';
+  if (status === 'failed') return 'Falló el envío de la confirmación';
+  return 'Envío sin confirmar';
+}
+
+export function Agenda({ owner, report, clearError }: { owner: boolean; report: (error: unknown) => void; clearError: () => void }) {
+  const [data, setData] = useState<AgendaReport | null>(null);
+  const [settings, setSettings] = useState<AgendaSettings | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [date, setDate] = useState('');
+  const [cancelling, setCancelling] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    request<AgendaReport>('/agenda', 'GET', undefined, controller.signal).then(current => {
+      setData(current);
+      setSettings(current.settings);
+    }).catch(error => { if (!wasAborted(error)) report(error); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [report]);
+
+  async function change(path: string, method: 'PUT' | 'POST', input: unknown, message: string) {
+    if (busy) return false;
+    setBusy(true);
+    setNotice('');
+    clearError();
+    try {
+      const next = await request<AgendaReport>(path, method, input);
+      setData(next);
+      if (path.endsWith('/settings')) setSettings(next.settings);
+      setNotice(message);
+      return true;
+    } catch (error) { report(error); return false; }
+    finally { setBusy(false); }
+  }
+
+  async function refresh() {
+    if (busy) return;
+    setBusy(true);
+    clearError();
+    try { setData(await request<AgendaReport>('/agenda')); }
+    catch (error) { report(error); }
+    finally { setBusy(false); }
+  }
+
+  function edit(changes: Partial<AgendaSettings>) {
+    setSettings(current => current && { ...current, ...changes });
+  }
+
+  async function blockDate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (date && await change('/agenda/closed-date', 'PUT', { date, closed: true }, 'Fecha bloqueada.')) setDate('');
+  }
+
+  if (loading) return <p role="status">Cargando agenda…</p>;
+  if (!data || !settings) return <p>No se pudo cargar la agenda.</p>;
+  return <div className="agenda-layout">
+    <section className="admin-card" aria-labelledby="agenda-appointments">
+      <header className="usage-toolbar">
+        <div><h2 id="agenda-appointments">Próximas citas</h2><p>{data.settings.enabled ? 'Las reservas por WhatsApp están activas.' : 'Las reservas por WhatsApp están pausadas.'}</p></div>
+        <button type="button" className="secondary" disabled={busy} onClick={() => void refresh()}>Actualizar</button>
+      </header>
+      {data.appointments.length ? <ul className="agenda-appointments">
+        {data.appointments.map(appointment => <li key={appointment.id}>
+          <div><strong>{appointment.contactName || appointment.contactPhone || 'Contacto de WhatsApp'}</strong>
+            <p><time dateTime={new Date(appointment.startsAt).toISOString()}>{appointmentDate(appointment)}</time>
+              {' · '}{Math.round((appointment.endsAt - appointment.startsAt) / 60_000)} min</p>
+            <small>{delivery(appointment.confirmation)}</small>
+          </div>
+          {owner && (cancelling === appointment.id ? <div className="agenda-actions">
+            <p>La cita liberará el horario. Avisa al paciente desde Conversaciones.</p>
+            <button type="button" className="secondary danger" disabled={busy} onClick={async () => {
+              if (await change('/agenda/cancel', 'POST', { id: appointment.id }, 'Cita cancelada.')) setCancelling(null);
+            }}>Confirmar cancelación</button>
+            <button type="button" className="secondary" onClick={() => setCancelling(null)}>Volver</button>
+          </div> : <button type="button" className="secondary" disabled={busy} onClick={() => setCancelling(appointment.id)}>Cancelar cita</button>)}
+        </li>)}
+      </ul> : <p>Aún no hay citas próximas.</p>}
+      {notice && <p role="status">{notice}</p>}
+    </section>
+    {owner && <section className="admin-card" aria-labelledby="agenda-hours">
+      <h2 id="agenda-hours">Disponibilidad</h2>
+      <form className="agenda-form" onSubmit={event => {
+        event.preventDefault();
+        void change('/agenda/settings', 'PUT', settings, 'Disponibilidad guardada.');
+      }}>
+        <label className="agenda-check"><input type="checkbox" checked={settings.enabled} onChange={event => edit({ enabled: event.target.checked })} />
+          Permitir reservas por WhatsApp</label>
+        <label>Zona horaria<input value={settings.timeZone} onChange={event => edit({ timeZone: event.target.value })}
+          placeholder="America/Cancun" list="agenda-time-zones" required maxLength={80} /></label>
+        <datalist id="agenda-time-zones">
+          <option value="America/Cancun" /><option value="America/Mexico_City" /><option value="America/Merida" />
+          <option value="America/Monterrey" /><option value="America/Tijuana" />
+        </datalist>
+        <fieldset className="agenda-days"><legend>Días de atención</legend>
+          {agendaDays.map(({ id, label }) => <label key={id} className="agenda-check">
+            <input type="checkbox" checked={settings.weekdays.includes(id)} onChange={event => edit({
+              weekdays: event.target.checked ? [...settings.weekdays, id] : settings.weekdays.filter(day => day !== id),
+            })} />{label}
+          </label>)}
+        </fieldset>
+        <div className="agenda-hours">
+          <label>Abre a las<input type="time" value={settings.opens} required onChange={event => edit({ opens: event.target.value })} /></label>
+          <label>Cierra a las<input type="time" value={settings.closes} required onChange={event => edit({ closes: event.target.value })} /></label>
+          <label>Duración en minutos<input type="number" min="5" max="120" required value={settings.duration || ''}
+            onChange={event => edit({ duration: Number(event.target.value) })} /></label>
+        </div>
+        <div><button className="primary" disabled={busy}>Guardar disponibilidad</button></div>
+      </form>
+      <h3>Fechas bloqueadas</h3>
+      <form className="agenda-actions" onSubmit={blockDate}>
+        <label>Fecha<input type="date" value={date} required onChange={event => setDate(event.target.value)} /></label>
+        <button className="secondary" disabled={busy}>Bloquear día</button>
+      </form>
+      {data.closedDates.length > 0 && <ul className="agenda-appointments">
+        {data.closedDates.map(closed => <li key={closed}>
+          <time dateTime={closed}>{closed}</time>
+          <button type="button" className="secondary" disabled={busy}
+            onClick={() => void change('/agenda/closed-date', 'PUT', { date: closed, closed: false }, 'Fecha habilitada.')}>Quitar bloqueo</button>
+        </li>)}
+      </ul>}
+    </section>}
+  </div>;
+}

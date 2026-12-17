@@ -4,6 +4,7 @@ import { AccountError } from './accounts.ts';
 import { objectFields } from './types.ts';
 import type { PortalConfig } from './types.ts';
 import type { AssistantUsageScope, assistantUsage } from './assistant-usage.ts';
+import { agendaDate } from './agenda.ts';
 
 export const assistantHandoff: AssistantReply = { reply: 'Voy a pedirle a alguien del equipo que te ayude con esto.', handoff: true };
 
@@ -22,7 +23,8 @@ const instructions = [
 const unavailable = 'La IA no pudo responder en este momento. Inténtalo de nuevo.';
 
 export function createAssistant(config: NonNullable<PortalConfig['ai']>, origin: string, usage: ReturnType<typeof assistantUsage>, fetcher: typeof fetch = fetch) {
-  return async (scope: AssistantUsageScope, guide: KnowledgeContent, question: string, context: AssistantMessage[] = []): Promise<AssistantReply> => {
+  return async (scope: AssistantUsageScope, guide: KnowledgeContent, question: string, context: AssistantMessage[] = [],
+    agenda?: { today: string; timeZone: string }): Promise<AssistantReply> => {
     const faqs = guide.faqs.map(({ attachment, ...faq }, index) => ({
       ...faq, ...(attachment && { archivo: { clave: index + 1, nombre: attachment.name } }),
     }));
@@ -32,11 +34,16 @@ export function createAssistant(config: NonNullable<PortalConfig['ai']>, origin:
       const response = await fetcher('https://api.openai.com/v1/responses', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000),
         headers: { authorization: `Bearer ${config.apiKey}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ model: config.model, store: false, instructions, max_output_tokens: 600,
-          reasoning: { effort: 'low' }, input: JSON.stringify({ guide: { ...guide, faqs }, context, question }),
+        body: JSON.stringify({ model: config.model, store: false, instructions: agenda ? instructions +
+          ' Para solicitudes claras de una cita nueva o de horarios para agendar, indica bookingAction offer y bookingDate YYYY-MM-DD si pidió un día concreto. Usa hoy y la zona horaria de la agenda para fechas relativas. El portal consultará los horarios y confirmará la reserva después de la elección del cliente. Nunca inventes horarios ni confirmes una cita. Si pide cambiar o cancelar una cita existente, indica bookingAction team. Si pregunta por diagnóstico o tratamiento, o reporta una urgencia, pide apoyo humano. Para el resto usa bookingAction none.' : instructions,
+          max_output_tokens: 600,
+          reasoning: { effort: 'low' }, input: JSON.stringify({ guide: { ...guide, faqs }, context, question, ...(agenda && { agenda }) }),
           text: { format: { type: 'json_schema', name: 'business_reply', strict: true,
             schema: { type: 'object', properties: { reply: { type: 'string' }, handoff: { type: 'boolean' },
-              attachmentKey: { type: ['integer', 'null'] } }, required: ['reply', 'handoff', 'attachmentKey'], additionalProperties: false },
+              attachmentKey: { type: ['integer', 'null'] },
+              ...(agenda && { bookingAction: { type: 'string', enum: ['offer', 'team', 'none'] }, bookingDate: { type: ['string', 'null'] } }),
+            }, required: agenda ? ['reply', 'handoff', 'attachmentKey', 'bookingAction', 'bookingDate'] : ['reply', 'handoff', 'attachmentKey'],
+            additionalProperties: false },
           } },
         }),
       });
@@ -53,6 +60,10 @@ export function createAssistant(config: NonNullable<PortalConfig['ai']>, origin:
           const parsed = objectFields(JSON.parse(content.text));
           if (parsed.handoff === true) return assistantHandoff;
           if (parsed.handoff === false && typeof parsed.reply === 'string') {
+            if (agenda && parsed.bookingAction === 'offer') return {
+              reply: '', handoff: false, booking: { action: 'offer', date: agendaDate(parsed.bookingDate) },
+            };
+            if (agenda && parsed.bookingAction === 'team') return { ...assistantHandoff, booking: { action: 'team' } };
             let reply = parsed.reply.replaceAll('\0', '').trim();
             if (!reply || reply.length > 2000) continue;
             const key = parsed.attachmentKey;

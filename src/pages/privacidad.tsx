@@ -19,7 +19,8 @@ export default function PrivacyNotice({ details }: { details: PrivacyDetails }) 
 
     <h2>Para qué usamos los datos</h2>
     <p>Usamos estos datos para administrar las cuentas del portal, vincular WhatsApp Business, recibir y enviar mensajes, mostrar el historial al personal autorizado,
-      operar el servicio y atender solicitudes de soporte. Si escribiste a un negocio por WhatsApp, también puedes consultar el aviso de ese negocio para saber cómo usa tu información.</p>
+      organizar y confirmar citas cuando la agenda está habilitada, operar el servicio y atender solicitudes de soporte.
+      Si escribiste a un negocio por WhatsApp, también puedes consultar el aviso de ese negocio para saber cómo usa tu información.</p>
 
     <h2>Proveedores y funciones opcionales</h2>
     <p>Usamos Meta para integrar WhatsApp Business, Vercel para alojar el portal y Prisma Postgres para guardar datos.

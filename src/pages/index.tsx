@@ -12,6 +12,8 @@ import { AssistantPanel } from '../components/AssistantPanel.tsx';
 import { PrivacyLinks } from '../components/PrivacyPage.tsx';
 import { whatsAppWarnings } from '../components/WhatsAppConnectionStatus.tsx';
 import { getPrivacyAvailability } from '../server/privacy.ts';
+import { Agenda } from '../components/Agenda.tsx';
+import { demoClinic } from '../agenda.ts';
 
 export const getStaticProps = getPrivacyAvailability;
 
@@ -34,6 +36,7 @@ function accentText(color: string) {
 const demoAccounts = [
   { name: 'Flor de Marea', email: 'flores@piloto.example', password: 'Flores-Piloto-2026!' },
   { name: 'Taller Horizonte', email: 'taller@piloto.example', password: 'Taller-Piloto-2026!' },
+  demoClinic,
 ];
 
 function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
@@ -91,7 +94,7 @@ function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
 }
 
 function Workspace({ session, onEnd, onSupportEnd }: { session: Session | SupportAccess; onEnd: (message: string) => void; onSupportEnd: () => void }) {
-  const [page, setPage] = useState<'inbox' | 'knowledge' | 'team' | 'branding'>('inbox');
+  const [page, setPage] = useState<'inbox' | 'knowledge' | 'team' | 'branding' | 'agenda'>('inbox');
   const [showKnowledge, setShowKnowledge] = useState(false);
   const [error, setError] = useState('');
   const [loggingOut, setLoggingOut] = useState(false);
@@ -104,6 +107,7 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
   const portal = useRef<HTMLDivElement>(null);
   const inbox = page === 'inbox';
   const owner = 'businessRole' in session && session.businessRole === 'owner';
+  const demoAgenda = session.demo && session.email === demoClinic.email;
   const support = 'id' in session ? session : null;
   const scope = support ? `/admin/support/${support.id}` : '';
   const expiresAt = support?.expiresAt;
@@ -191,6 +195,7 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
       </div>
       <nav aria-label="Portal">
         <button type="button" aria-current={inbox ? 'page' : undefined} onClick={() => { setPage('inbox'); clearError(); }}>Conversaciones</button>
+        {!support && <button type="button" aria-current={page === 'agenda' ? 'page' : undefined} onClick={() => { setPage('agenda'); clearError(); }}>Agenda</button>}
         <button type="button" aria-current={page === 'knowledge' ? 'page' : undefined} onClick={() => { setShowKnowledge(true); setPage('knowledge'); clearError(); }}>Base de conocimiento</button>
         {owner && <button type="button" aria-current={page === 'team' ? 'page' : undefined} onClick={() => { setPage('team'); clearError(); }}>Equipo</button>}
         {owner && <button type="button" aria-current={page === 'branding' ? 'page' : undefined} onClick={() => { setPage('branding'); clearError(); }}>Personalización</button>}
@@ -200,10 +205,10 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
     </aside>
     <main className="workspace">
       <div className="workspace-header">
-        <div><h1>{{ inbox: 'Conversaciones', knowledge: 'Base de conocimiento', team: 'Equipo', branding: 'Personalización' }[page]}</h1>
+        <div><h1>{{ inbox: 'Conversaciones', knowledge: 'Base de conocimiento', team: 'Equipo', branding: 'Personalización', agenda: 'Agenda' }[page]}</h1>
           {support ? <p>Estás consultando {session.name}. El acceso dura hasta 15 minutos.</p> :
             page === 'knowledge' && <p>{owner ? 'Consulta y actualiza la guía que usa tu equipo.' : 'Consulta la guía y agrega preguntas frecuentes.'}</p>}</div>
-        <div className="header-pills">{support ? <span className="pill demo">Soporte · Solo lectura</span> : <span className="pill manual">{assistantEnabled && assistantQuota !== 'paused' ? 'Atención con IA' : 'Atención manual'}</span>}{session.demo && <span className="pill demo">Demo local</span>}</div>
+        <div className="header-pills">{support ? <span className="pill demo">Soporte · Solo lectura</span> : <span className="pill manual">{demoAgenda ? 'Agenda de prueba' : assistantEnabled && assistantQuota !== 'paused' ? 'Atención con IA' : 'Atención manual'}</span>}{session.demo && <span className="pill demo">Demo local</span>}</div>
       </div>
       {error && <p className="error notice" role="alert">{error}</p>}
       {whatsAppWarning && <p className="warning notice" role="status">{whatsAppWarning} <a href="/conectar-whatsapp">Revisar conexión</a></p>}
@@ -213,6 +218,7 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
       {showKnowledge && owner && <AssistantPanel visible={page === 'knowledge'} quota={assistantQuota} onEnabled={setAssistantEnabled} report={report} clearError={clearError} />}
       {showKnowledge && <KnowledgeEditor visible={page === 'knowledge'} scope={scope} mode={support ? 'read' : owner ? 'edit' : 'append'} report={report} clearError={clearError} />}
       {page === 'team' && owner && <TeamManagement onExpired={onEnd} />}
+      {page === 'agenda' && !support && <Agenda owner={owner} report={report} clearError={clearError} />}
       {page === 'branding' && owner && (branding ? <BrandingSettings branding={branding} onSave={setBranding} report={report} clearError={clearError} /> :
         loadingBranding ? <p role="status">Cargando personalización…</p> :
           <button type="button" className="secondary" onClick={() => { clearError(); setBrandingReload(value => value + 1); }}>Volver a cargar</button>)}

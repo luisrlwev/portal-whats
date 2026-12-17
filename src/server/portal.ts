@@ -20,6 +20,9 @@ import { createTranscriber } from './assistant-transcription.ts';
 import type { AssistantJob } from './assistant-jobs.ts';
 import { faqAttachmentId, faqAttachmentMaxBytes, faqAttachmentPath } from '../faq-attachment.ts';
 import { faqFileType } from './faq-files.ts';
+import { defaultAgenda, demoClinic } from '../agenda.ts';
+import { agendaChoice, agendaDate, agendaSettingsInput, agendaToday } from './agenda.ts';
+import type { AgendaAction } from './agenda.ts';
 
 const cookieName = 'portal_whats_session';
 const maxWebhookBytes = 2 * 1024 * 1024;
@@ -128,16 +131,22 @@ function knowledgeInput(value: unknown) {
   return { version, content };
 }
 
-async function seedDemo(store: Awaited<ReturnType<typeof openStore>>) {
+async function seedDemo(store: Awaited<ReturnType<typeof openStore>>, config: PortalConfig) {
   for (const { id, knowledge, conversations } of demoScenarios) {
     await store.seedDemo(id, { ...blankKnowledge(), ...knowledge }, conversations);
   }
+  if (!config.businesses.some(business => business.id === demoClinic.id)) return;
+  await store.seedDemo(demoClinic.id, { ...blankKnowledge(), businessName: demoClinic.name, services: 'Consultas de valoración con cita.' }, [
+    { contact: '12025550175', name: 'Lucía Demo', texts: ['Hola, me interesa una consulta de valoración.'] },
+  ]);
+  await store.run(`INSERT INTO @agenda_settings (business_id, settings) VALUES (?, ?) ON CONFLICT (business_id) DO NOTHING`,
+    demoClinic.id, JSON.stringify({ ...defaultAgenda, enabled: true }));
 }
 
 export async function createPortal(config: PortalConfig, { fetcher, defer }: { fetcher?: typeof fetch; defer?: (work: Promise<void>) => void } = {}) {
   if (config.database.kind === 'sqlite' && config.database.path !== ':memory:') mkdirSync(dirname(config.database.path), { recursive: true });
   const store = await openStore(config);
-  if (config.demo) await seedDemo(store);
+  if (config.demo) await seedDemo(store, config);
   const whatsapp = createWhatsApp(store, config, fetcher);
   const connections = new Map(config.businesses.map(business => [business.id, business]));
   const assistant = config.ai ? createAssistant(config.ai, config.origin, store.assistantUsage, fetcher) : undefined;
@@ -170,21 +179,21 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
   }
 
   async function runAssistant(businessId: string) {
-    if (!assistant) return;
+    const demoBooking = config.demo && businessId === demoClinic.id;
+    if (!assistant && !demoBooking) return;
     const business = await store.business(businessId);
     if (!business || business.suspended || !await store.assistantJobs.enabled(businessId)) return;
     const pending = await store.assistantJobs.pending(businessId);
     if (!pending.length) return;
     const guide = await store.readKnowledge(businessId, business.name);
     async function answer(job: AssistantJob) {
-      if (!assistant || !transcribe) return;
       const input = await store.assistantJobs.input(job);
       if (!input) return;
       const { message, context } = input;
       const audioNotes = [...context, message].filter(item => item.kind === 'audio' && !item.body);
       const audioDeadline = AbortSignal.timeout(25_000);
       for (const note of audioNotes) {
-        if (!note.mediaId) throw new Error('La nota de voz no tiene un identificador válido.');
+        if (!note.mediaId || !transcribe) throw new Error('La nota de voz no se puede transcribir.');
         if (!await store.assistantJobs.current(store, job)) return;
         const audio = await whatsapp.downloadAudio(businessId, note.mediaId, audioDeadline);
         note.body = await transcribe(job, audio, audioDeadline);
@@ -195,9 +204,22 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
       const history = context.flatMap<AssistantMessage>(item => item.body ? [{ direction: item.direction, body: item.body.slice(0, assistantContextMessageLimit) }] : []);
       const handoff = audioNotes.some(note => note.body && wantsPerson(note.body)) ||
         (message.kind === 'audio' && wantsPerson(question));
-      const result = handoff ? assistantHandoff : await assistant({ job, source: 'automatic' }, guide.content, question, history);
+      const settings = await store.agenda.settings(businessId);
+      let action: AgendaAction | null = settings.enabled && !handoff ? agendaChoice(question) : null;
+      if (demoBooking && settings.enabled && !handoff && /\b(?:agendar|reservar|programar)\s+(?:una?\s+)?cita\b/i.test(question)) {
+        action = { type: 'offer' };
+      }
+      const result = action ? null : handoff ? assistantHandoff : assistant && !demoBooking ?
+        await assistant({ job, source: 'automatic' }, guide.content, question, history,
+          settings.enabled ? { today: agendaToday(settings.timeZone), timeZone: settings.timeZone } : undefined) :
+        { reply: 'Para practicar con la agenda, escribe «Quiero agendar una cita».', handoff: false };
+      if (result?.booking?.action === 'offer') action = { type: 'offer', date: result.booking.date };
+      const bookingAction = action;
       const sent = await whatsapp.send(connections.get(businessId) ?? { id: businessId, phoneId: '' }, job.conversationId,
-        { requestId: job.messageId, body: result.reply }, { job, handoff: result.handoff });
+        { requestId: job.messageId, body: result?.reply ?? '' }, {
+          job, handoff: result?.handoff ?? false,
+          ...(bookingAction && { prepare: tx => store.agenda.prepareReply(tx, job, bookingAction) }),
+        });
       if (sent?.status === 'failed') await store.assistantJobs.handoff(job);
     }
     async function respond(conversationId: string) {
@@ -217,7 +239,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
   }
 
   async function scheduleAssistant(businesses: Iterable<string>) {
-    if (!assistant) return;
+    if (!assistant && !config.demo) return;
     const work = Promise.allSettled(Array.from(businesses, id => runAssistant(id))).then(results => {
       if (results.some(result => result.status === 'rejected')) console.error('No se pudo procesar una respuesta automática.');
     });
@@ -335,7 +357,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         }
         if (method === 'POST' && (actionPath === '/member-access' || actionPath === '/member-edit' || (isAdminRoute && actionPath === '/member-owner'))) {
           const { accountId, action, email: submittedEmail } = objectFields(parseJson(await rawBody(req, 4000)));
-          if (typeof accountId !== 'string' || !/^(?:legacy:[ab]|[a-f0-9-]{36})$/.test(accountId)) throw new HttpError(400, 'Selecciona una cuenta.');
+          if (typeof accountId !== 'string' || !/^(?:legacy:[ab]|(?:legacy:)?[a-f0-9-]{36})$/.test(accountId)) throw new HttpError(400, 'Selecciona una cuenta.');
           if (actionPath === '/member-edit') {
             const email = normalizeEmail(submittedEmail);
             if (!email) throw new HttpError(400, 'Ingresa un correo válido.');
@@ -473,6 +495,25 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
           if (!saved) throw new HttpError(409, 'La personalización cambió en otra sesión. Vuelve a cargar antes de guardar.');
           return json(res, saved);
         }
+      }
+      if (pathname === '/api/agenda' || pathname.startsWith('/api/agenda/')) {
+        if (account.role !== 'member') throw new HttpError(403, 'Esta agenda pertenece al equipo del negocio.');
+        if (method === 'GET' && pathname === '/api/agenda') return json(res, await store.agenda.report(businessId));
+        if (!account.owner) throw new HttpError(403, 'Solo el dueño puede administrar la agenda.');
+        const actor = { id: account.id, businessId };
+        if (method === 'PUT' && pathname === '/api/agenda/settings') {
+          await store.agenda.setSettings(actor, agendaSettingsInput(parseJson(await rawBody(req, 4_000))));
+        } else if (method === 'PUT' && pathname === '/api/agenda/closed-date') {
+          const { date, closed } = objectFields(parseJson(await rawBody(req, 2_000)));
+          const valid = agendaDate(date);
+          if (!valid || typeof closed !== 'boolean') throw new HttpError(400, 'Selecciona una fecha válida.');
+          await store.agenda.setClosedDate(actor, valid, closed);
+        } else if (method === 'POST' && pathname === '/api/agenda/cancel') {
+          const { id } = objectFields(parseJson(await rawBody(req, 2_000)));
+          if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) throw new HttpError(400, 'Selecciona una cita.');
+          await store.agenda.cancel(actor, id);
+        } else throw new HttpError(405, 'Método no permitido.');
+        return json(res, await store.agenda.report(businessId));
       }
       if (method === 'GET' && pathname === '/api/conversations') {
         const filters = inboxOptions(url.searchParams);

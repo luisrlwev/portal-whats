@@ -18,7 +18,7 @@ test('producción arranca sin variables por negocio y el diagnóstico protege la
   assert.equal(new URL(config.database.url).searchParams.get('sslmode'), 'verify-full');
   assert.deepEqual(loadConfig({ env: { ...env, BUSINESS_A_EMAIL: 'anterior@example.com', BUSINESS_B_ACCESS_TOKEN: 'legacy-fixture' } }), config);
   assert.throws(() => loadConfig({ env: { ...env, PORTAL_ORIGIN: '' } }), error => startupDiagnostic(error, stage) === `${stage}. Falta PORTAL_ORIGIN.`);
-  assert.equal(loadConfig({ demo: true, env: {} }).businesses.length, 2);
+  assert.equal(loadConfig({ demo: true, env: {} }).businesses.length, 3);
 
   const driverError = new Error(`Cannot connect to ${env.DATABASE_URL_POOLED}`);
   assert.equal(startupDiagnostic(driverError, 'Conexión a PostgreSQL'), 'Conexión a PostgreSQL. Error sin código.');

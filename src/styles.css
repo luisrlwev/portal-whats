@@ -203,6 +203,18 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .usage-table small { display: block; color: var(--muted); font-weight: 400; }
 .usage-report > p { color: var(--muted); }
 .assistant-administration { display: grid; gap: 1rem; }
+.agenda-layout { display: grid; gap: 1rem; max-width: 62rem; }
+.agenda-form { display: grid; gap: .8rem; }
+.agenda-check { display: flex; flex-direction: row; align-items: center; }
+.agenda-check input { width: auto; }
+.agenda-days { display: flex; flex-wrap: wrap; gap: .35rem 1rem; padding: .65rem; border: 1px solid var(--line); border-radius: 8px; }
+.agenda-hours { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .7rem; }
+.agenda-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
+.agenda-layout h3 { margin: .35rem 0 0; }
+.agenda-appointments { display: grid; padding: 0; margin: 0; list-style: none; }
+.agenda-appointments > li { display: flex; flex-wrap: wrap; gap: .55rem 1rem; justify-content: space-between; align-items: center;
+  border-top: 1px solid var(--line); padding: .65rem 0; }
+.agenda-appointments small { color: var(--muted); }
 .quota-editor { display: flex; align-items: center; justify-content: flex-end; gap: .4rem; }
 .quota-editor input { width: 7ch; min-width: 5rem; font-variant-numeric: tabular-nums; }
 .quota-editor span { color: var(--green-dark); font-size: .84rem; }

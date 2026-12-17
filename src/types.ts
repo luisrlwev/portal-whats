@@ -29,7 +29,10 @@ export interface Invitation { url: string; expiresAt: number }
 export interface SupportAccess extends Omit<Session, 'businessRole'> { id: string; expiresAt: number }
 export interface Branding { color: string | null; hasLogo: boolean; version: number }
 export interface AssistantSettings { available: boolean; enabled: boolean }
-export interface AssistantReply { reply: string; handoff: boolean }
+export interface AssistantReply {
+  reply: string; handoff: boolean;
+  booking?: { action: 'offer'; date: string | null } | { action: 'team' };
+}
 export interface AssistantMessage { direction: 'in' | 'out'; body: string }
 export const assistantQuestionLimit = 1500;
 export const assistantContextLimit = 8;
