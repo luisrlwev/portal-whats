@@ -25,7 +25,8 @@ const unavailable = 'La IA no pudo responder en este momento. Inténtalo de nuev
 export function createAssistant(config: NonNullable<PortalConfig['ai']>, origin: string, usage: ReturnType<typeof assistantUsage>, fetcher: typeof fetch = fetch) {
   return async (scope: AssistantUsageScope, guide: KnowledgeContent, question: string, context: AssistantMessage[] = [],
     agenda?: { today: string; timeZone: string }): Promise<AssistantReply> => {
-    const faqs = guide.faqs.map(({ attachment, ...faq }, index) => ({
+    const { address: _address, googleMapsUrl: _googleMapsUrl, faqs: savedFaqs, ...businessGuide } = guide;
+    const faqs = savedFaqs.map(({ attachment, ...faq }, index) => ({
       ...faq, ...(attachment && { archivo: { clave: index + 1, nombre: attachment.name } }),
     }));
     const usageId = await usage.start(scope, config.model);
@@ -37,7 +38,7 @@ export function createAssistant(config: NonNullable<PortalConfig['ai']>, origin:
         body: JSON.stringify({ model: config.model, store: false, instructions: agenda ? instructions +
           ' Para solicitudes claras de una cita nueva o de horarios para agendar, indica bookingAction offer y bookingDate YYYY-MM-DD si pidió un día concreto. Usa hoy y la zona horaria de la agenda para fechas relativas. El portal consultará los horarios y confirmará la reserva después de la elección del cliente. Nunca inventes horarios ni confirmes una cita. Si pide cambiar o cancelar una cita existente, indica bookingAction team. Si pregunta por diagnóstico o tratamiento, o reporta una urgencia, pide apoyo humano. Para el resto usa bookingAction none.' : instructions,
           max_output_tokens: 600,
-          reasoning: { effort: 'low' }, input: JSON.stringify({ guide: { ...guide, faqs }, context, question, ...(agenda && { agenda }) }),
+          reasoning: { effort: 'low' }, input: JSON.stringify({ guide: { ...businessGuide, faqs }, context, question, ...(agenda && { agenda }) }),
           text: { format: { type: 'json_schema', name: 'business_reply', strict: true,
             schema: { type: 'object', properties: { reply: { type: 'string' }, handoff: { type: 'boolean' },
               attachmentKey: { type: ['integer', 'null'] },

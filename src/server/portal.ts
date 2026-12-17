@@ -2,13 +2,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { mkdirSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { dirname } from 'node:path';
-import { assistantContextLimit, assistantContextMessageLimit, assistantQuestionLimit, knowledgeBusinessNameLimit, knowledgeFields } from '../types.ts';
+import { assistantContextLimit, assistantContextMessageLimit, assistantQuestionLimit, knowledgeAddressLimit, knowledgeBusinessNameLimit, knowledgeFields, knowledgeMapsUrlLimit } from '../types.ts';
 import type { AssistantMessage } from '../types.ts';
 import { brandingLogoDimensions, brandingLogoUploadMaxBytes, hasLogoImageHeader } from '../branding-logo.ts';
 import { objectFields } from './types.ts';
 import type { PortalConfig } from './types.ts';
 import { AccountError, businessSuspendedMessage, normalizeEmail, sessionLength } from './accounts.ts';
-import { blankKnowledge, openStore } from './store.ts';
+import { openStore } from './store.ts';
+import { blankKnowledge, isGoogleMapsUrl } from './knowledge.ts';
 import { createWhatsApp, HttpError, matchesSecret, validSignature } from './whatsapp.ts';
 import { wantsPerson } from '../whatsapp-handoff.ts';
 import { demoScenarios } from '../demo-scenarios.ts';
@@ -122,9 +123,13 @@ function knowledgeInput(value: unknown) {
   const version = knowledgeVersion(input.version);
   const guide = objectFields(input.content);
   if (!Array.isArray(guide.faqs) || guide.faqs.length > 20) throw new HttpError(400, 'Revisa el límite de 20 preguntas.');
+  const googleMapsUrl = guide.googleMapsUrl === undefined ? undefined : field(guide.googleMapsUrl, knowledgeMapsUrlLimit);
+  if (googleMapsUrl && !isGoogleMapsUrl(googleMapsUrl)) throw new HttpError(400, 'Pega un enlace válido de Google Maps que empiece con https://.');
   const content = {
     ...blankKnowledge(),
     businessName: guide.businessName === undefined ? undefined : field(guide.businessName, knowledgeBusinessNameLimit, true),
+    address: guide.address === undefined ? undefined : field(guide.address, knowledgeAddressLimit),
+    googleMapsUrl,
   };
   for (const key of knowledgeFields) content[key] = field(guide[key], 3000);
   content.faqs = guide.faqs.map(faqInput);
@@ -601,8 +606,14 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         if (method === 'PUT') {
           if (account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede editar la guía completa.');
           const { version, content } = knowledgeInput(parseJson(await rawBody(req, 120_000)));
-          const businessName = content.businessName ?? (await store.readKnowledge(business.id, business.name)).content.businessName;
-          const saved = await store.saveKnowledge(business.id, version, { ...content, businessName });
+          const previous = content.businessName === undefined || content.address === undefined || content.googleMapsUrl === undefined
+            ? (await store.readKnowledge(business.id, business.name)).content : blankKnowledge();
+          const saved = await store.saveKnowledge(business.id, version, {
+            ...content,
+            businessName: content.businessName ?? previous.businessName,
+            address: content.address ?? previous.address,
+            googleMapsUrl: content.googleMapsUrl ?? previous.googleMapsUrl,
+          });
           if (!saved) throw new HttpError(409, 'La guía cambió en otra sesión. Recarga antes de guardar.');
           return json(res, saved);
         }

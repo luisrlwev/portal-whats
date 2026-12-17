@@ -37,6 +37,9 @@ test('la clínica demo permite reservar y ver una cita sin credenciales externas
   const path = `/conversations/${inbox.conversations[0].id}`;
   const simulate = body => request(`${path}/simulate`, { cookie, method: 'POST', body: { body } });
   const lastReply = async () => (await request(path, { cookie })).data.messages.at(-1).body;
+  const { data: initial } = await request('/agenda', { cookie });
+  assert.equal(initial.settings.includeLocation, false);
+  await request('/agenda/settings', { cookie, method: 'PUT', body: { ...initial.settings, includeLocation: true } });
   await simulate('2');
   assert.match(await lastReply(), /Para practicar con la agenda/);
   await simulate('Quiero agendar una cita');
@@ -48,7 +51,7 @@ test('la clínica demo permite reservar y ver una cita sin credenciales externas
   assert.equal(agenda.appointments.length, 1);
   assert.equal(agenda.appointments[0].contactName, 'Lucía Demo');
   assert.equal(agenda.appointments[0].confirmation, 'accepted');
-  assert.ok((await lastReply()).includes(`Tu cita está confirmada para el ${secondTime}`));
+  assert.equal(await lastReply(), `Tu cita está confirmada para el ${secondTime} (hora local de la clínica).`);
 });
 
 test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble reserva', async t => {
@@ -69,6 +72,8 @@ test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble rese
     if (String(url).endsWith('/responses')) {
       const input = JSON.parse(payload.input);
       assert.deepEqual(input.agenda, { today, timeZone: defaultAgenda.timeZone });
+      assert.equal(input.guide.address, undefined);
+      assert.equal(input.guide.googleMapsUrl, undefined);
       return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({
         reply: '', handoff: false, attachmentKey: null, bookingAction: 'offer', bookingDate: tomorrow,
       }) }] }] });
@@ -87,9 +92,15 @@ test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble rese
   const agenda = async cookie => (await request('/agenda', { cookie })).data;
   const calendar = async (cookie, date = tomorrow) => (await request(`/agenda/calendar?date=${date}`, { cookie })).data;
   const calendarDay = async cookie => (await calendar(cookie)).days.find(day => day.date === tomorrow);
-  await write('settings', ownerA, settings);
-  assert.equal((await agenda(ownerB)).settings.enabled, false);
+  await write('settings', ownerA, { ...settings, includeLocation: true });
+  const { includeLocation: _includeLocation, ...legacySettings } = settings;
+  await write('settings', ownerA, legacySettings);
+  assert.equal((await agenda(ownerA)).settings.includeLocation, true);
+  const { settings: initialB } = await agenda(ownerB);
+  assert.equal(initialB.enabled, false);
+  assert.equal(initialB.includeLocation, false);
   await write('settings', ownerB, { ...settings, closes: '09:30' });
+  await write('settings', ownerA, { ...settings, includeLocation: 'true' }, 400);
   await write('settings', ownerA, { ...settings, timeZone: 'zona-no-válida' }, 400);
   await request('/agenda/calendar?date=2026-02-30', { cookie: ownerA, expected: 400 });
   const week = await calendar(ownerA);
@@ -105,6 +116,17 @@ test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble rese
   assert.equal((await agenda(member)).settings.enabled, true);
   const availableBeforeBooking = (await calendarDay(member)).available;
   assert.equal(availableBeforeBooking.length, 16);
+
+  async function saveLocation(cookie, location, expected = 200) {
+    const { data: guide } = await request('/knowledge', { cookie });
+    return request('/knowledge', { cookie, method: 'PUT', body: { ...guide, content: { ...guide.content, ...location } }, expected });
+  }
+
+  const locationA = { address: 'Calle del Piloto 10, Clínica A', googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=Clinica+A' };
+  const locationB = { address: 'Avenida de Prueba 55, Clínica B', googleMapsUrl: 'https://maps.app.goo.gl/CLINICADEMO' };
+  await saveLocation(ownerA, { googleMapsUrl: 'https://maps.app.goo.gl.example.test/CLINICADEMO' }, 400);
+  await saveLocation(member, locationA, 403);
+  await saveLocation(ownerB, locationB);
 
   function inbound(business, from, body) {
     return { id: business.wabaId, changes: [{ field: 'messages', value: { metadata: { phone_number_id: business.phoneId },
@@ -126,13 +148,19 @@ test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble rese
   assert.match(sentTo(a, phone2), /^1\. /m);
   assert.match(sentTo(b, phone1), /^1\. /m);
   assert.doesNotMatch(sentTo(b, phone1), /^2\. /m);
+  assert.doesNotMatch(sentTo(b, phone1), /Dirección:|Google Maps:/);
   assert.equal((await agenda(ownerA)).appointments.length, 0);
+  const { data: updatedA } = await saveLocation(ownerA, locationA);
+  const { address: _address, googleMapsUrl: _googleMapsUrl, ...legacyGuide } = updatedA.content;
+  await request('/knowledge', { cookie: ownerA, method: 'PUT', body: { ...updatedA, content: legacyGuide } });
   const first = inbound(a, phone1, '1');
   await Promise.all([webhook(first), webhook(inbound(a, phone2, 'opción 1'))]);
   await webhook(first);
   const appointmentsA = (await agenda(ownerA)).appointments;
   assert.equal(appointmentsA.length, 1);
-  assert.equal(deliveries.filter(item => item.businessId === 'a' && item.text.includes('Tu cita está confirmada')).length, 1);
+  const confirmationsA = deliveries.filter(item => item.businessId === 'a' && item.text.includes('Tu cita está confirmada'));
+  assert.equal(confirmationsA.length, 1);
+  assert.ok(confirmationsA[0].text.endsWith(`\n\nDirección: ${locationA.address}\n\nGoogle Maps: ${locationA.googleMapsUrl}`));
   assert.ok(deliveries.some(item => item.businessId === 'a' && item.text.includes('Ese horario ya no está disponible')));
   assert.equal((await agenda(ownerB)).appointments.length, 0);
   assert.deepEqual((await calendarDay(ownerA)).occupied, [availableBeforeBooking[0]]);
@@ -146,6 +174,7 @@ test('la agenda confirma por WhatsApp, aísla clínicas y rechaza una doble rese
   const [appointmentB] = (await agenda(ownerB)).appointments;
   assert.equal(appointmentB.startsAt, appointmentsA[0].startsAt);
   assert.equal(appointmentB.confirmation, 'accepted');
+  assert.doesNotMatch(sentTo(b, phone1), /Dirección:|Google Maps:/);
   await write('closed-date', ownerB, { date: tomorrow, closed: true });
   assert.deepEqual(await calendarDay(ownerB), { date: tomorrow, status: 'blocked', available: [], occupied: [availableBeforeBooking[0]] });
   await write('cancel', ownerA, { id: appointmentB.id }, 404, 'POST');

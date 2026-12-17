@@ -113,6 +113,8 @@ Con WhatsApp conectado y la atención automática activa, el asistente interpret
 
 **Agenda** muestra el estado del envío de la confirmación. El dueño puede cancelar una cita y liberar el horario. Los cambios que el equipo gestione desde la agenda se comunican al paciente desde **Conversaciones**. La agenda se guarda en la base de datos del portal.
 
+Para compartir la ubicación al confirmar una cita, el dueño guarda la dirección y el enlace de Google Maps en **Base de conocimiento** y activa **Incluir la ubicación en la confirmación por WhatsApp** en **Agenda → Disponibilidad**. La opción empieza desactivada por negocio. La confirmación agrega los datos disponibles al momento de reservar.
+
 ## Prioridades del portal
 
 1. **Privacidad y eliminación de datos.** Configurar `PORTAL_PRIVACY_RESPONSIBLE_NAME` y `PORTAL_PRIVACY_ADDRESS` en Production de Vercel con el nombre y domicilio aprobados para el aviso. El siguiente despliegue los muestra públicamente en `/privacidad`. Registrar esa ruta como política y `/eliminacion-de-datos` como URL de instrucciones en **Configuración de la app → Básica** de Meta. [Campos de Meta](https://developers.facebook.com/documentation/development/create-an-app/app-dashboard/basic-settings)

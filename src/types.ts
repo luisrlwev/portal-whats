@@ -1,10 +1,17 @@
 export const knowledgeFields = ['services', 'terms', 'quoting', 'tone', 'humanSupport'] as const;
 export const knowledgeBusinessNameLimit = 180;
+export const knowledgeAddressLimit = 500;
+export const knowledgeMapsUrlLimit = 2048;
 export type KnowledgeField = typeof knowledgeFields[number];
 
 export interface FaqAttachment { id: string; name: string }
 export interface Faq { question: string; answer: string; attachment?: FaqAttachment }
-export type KnowledgeContent = Record<KnowledgeField, string> & { businessName: string; faqs: Faq[] };
+export type KnowledgeContent = Record<KnowledgeField, string> & {
+  businessName: string;
+  address: string;
+  googleMapsUrl: string;
+  faqs: Faq[];
+};
 export interface Knowledge { content: KnowledgeContent; version: number }
 
 export type BusinessRole = 'owner' | 'collaborator';

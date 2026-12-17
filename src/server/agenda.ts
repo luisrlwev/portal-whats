@@ -5,6 +5,7 @@ import { AccountError, requireOwner } from './accounts.ts';
 import type { Database, Queries } from './database.ts';
 import { admitAssistantConversation } from './assistant-quota.ts';
 import type { AssistantJob } from './assistant-jobs.ts';
+import { readKnowledge } from './knowledge.ts';
 import { objectFields } from './types.ts';
 
 export const agendaSchema = `
@@ -36,16 +37,18 @@ const offerLifetime = 15 * minute;
 type Owner = { businessId: string; id: string };
 type Slot = AgendaTimeRange;
 type Reservation = Slot & { timeZone: string };
+type AgendaSettingsUpdate = Omit<AgendaSettings, 'includeLocation'> & { includeLocation?: boolean };
 
 function minuteOfDay(time: string) {
   const [hours, minutes] = time.split(':').map(Number);
   return hours * 60 + minutes;
 }
 
-export function agendaSettingsInput(value: unknown): AgendaSettings {
-  const { enabled, timeZone, weekdays, opens, closes, duration } = objectFields(value);
+export function agendaSettingsInput(value: unknown): AgendaSettingsUpdate {
+  const { enabled, includeLocation, timeZone, weekdays, opens, closes, duration } = objectFields(value);
   const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
   if (typeof enabled !== 'boolean' || typeof timeZone !== 'string' || timeZone.length > 80 ||
+      (includeLocation !== undefined && typeof includeLocation !== 'boolean') ||
       !Array.isArray(weekdays) || !weekdays.length || weekdays.length > 7 ||
       weekdays.some(item => typeof item !== 'number' || !Number.isInteger(item) || item < 0 || item > 6) ||
       typeof opens !== 'string' || !clock.test(opens) || typeof closes !== 'string' || !clock.test(closes) ||
@@ -56,7 +59,7 @@ export function agendaSettingsInput(value: unknown): AgendaSettings {
   let zone: string;
   try { zone = new Intl.DateTimeFormat('es-MX', { timeZone }).resolvedOptions().timeZone; }
   catch { throw new AccountError(400, 'Ingresa una zona horaria válida, como America/Cancun.'); }
-  return { enabled, timeZone: zone, weekdays: [...new Set<number>(weekdays)], opens, closes, duration };
+  return { enabled, includeLocation, timeZone: zone, weekdays: [...new Set<number>(weekdays)], opens, closes, duration };
 }
 
 function datesIn(timeZone: string) {
@@ -92,7 +95,7 @@ export const agendaToday = (timeZone: string) => localParts(datesIn(timeZone), D
 
 const read = async (query: Queries, businessId: string): Promise<AgendaSettings> => {
   const row = await query.get<{ settings: string }>('SELECT settings FROM @agenda_settings WHERE business_id = ?', businessId);
-  return row ? JSON.parse(row.settings) as AgendaSettings : defaultAgenda;
+  return row ? { ...defaultAgenda, ...JSON.parse(row.settings) as Partial<AgendaSettings> } : defaultAgenda;
 };
 
 const closedDates = (query: Queries, businessId: string, start: string) =>
@@ -147,8 +150,13 @@ const reply = (body: string, handoff = false) => ({ body, handoff });
 const dateLabel = (at: number, timeZone: string) => new Intl.DateTimeFormat('es-MX', {
   timeZone, weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: false,
 }).format(at);
-const confirmation = (slot: Reservation) =>
-  reply(`Tu cita está confirmada para el ${dateLabel(slot.startsAt, slot.timeZone)} (hora local de la clínica).`);
+async function confirmation(query: Queries, businessId: string, slot: Reservation, includeLocation: boolean) {
+  const text = `Tu cita está confirmada para el ${dateLabel(slot.startsAt, slot.timeZone)} (hora local de la clínica).`;
+  if (!includeLocation) return reply(text);
+  const { content: { address, googleMapsUrl } } = await readKnowledge(query, businessId);
+  const location = [address && `Dirección: ${address}`, googleMapsUrl && `Google Maps: ${googleMapsUrl}`].filter(Boolean);
+  return reply([text, ...location].join('\n\n'));
+}
 
 function offerMessage(slots: Slot[], timeZone: string) {
   const choices = slots.map((slot, index) => `${index + 1}. ${dateLabel(slot.startsAt, timeZone)}`);
@@ -226,11 +234,12 @@ export function agenda(db: Database) {
       const dates = await closedDates(db, businessId, localParts(datesIn(settings.timeZone), Date.now()).date);
       return { settings, appointments, closedDates: dates.map(row => row.date) };
     },
-    setSettings(actor: Owner, settings: AgendaSettings) {
+    setSettings(actor: Owner, settings: AgendaSettingsUpdate) {
       return db.transaction(async tx => {
         await requireOwner(tx, actor);
+        const includeLocation = settings.includeLocation ?? (await read(tx, actor.businessId)).includeLocation;
         await tx.run(`INSERT INTO @agenda_settings (business_id, settings) VALUES (?, ?)
-          ON CONFLICT (business_id) DO UPDATE SET settings = excluded.settings`, actor.businessId, JSON.stringify(settings));
+          ON CONFLICT (business_id) DO UPDATE SET settings = excluded.settings`, actor.businessId, JSON.stringify({ ...settings, includeLocation }));
         await tx.run('DELETE FROM @agenda_offers WHERE business_id = ?', actor.businessId);
       });
     },
@@ -277,7 +286,7 @@ export function agenda(db: Database) {
         (business_id, id, conversation_id, request_id, starts_at, ends_at, time_zone) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       businessId, randomUUID(), conversationId, messageId, slot.startsAt, slot.endsAt, settings.timeZone);
       await tx.run('DELETE FROM @agenda_offers WHERE business_id = ? AND conversation_id = ?', businessId, conversationId);
-      return confirmation({ ...slot, timeZone: settings.timeZone });
+      return confirmation(tx, businessId, { ...slot, timeZone: settings.timeZone }, settings.includeLocation);
     },
   };
 }

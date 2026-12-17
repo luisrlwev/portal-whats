@@ -121,6 +121,12 @@ export function Agenda({ owner, report, clearError }: { owner: boolean; report: 
       }}>
         <label className="agenda-check"><input type="checkbox" checked={settings.enabled} onChange={event => edit({ enabled: event.target.checked })} />
           Permitir reservas por WhatsApp</label>
+        <div>
+          <label className="agenda-check"><input type="checkbox" checked={settings.includeLocation} aria-describedby="agenda-location-help"
+            onChange={event => edit({ includeLocation: event.target.checked })} />
+            Incluir la ubicación en la confirmación por WhatsApp</label>
+          <p id="agenda-location-help" className="faq-help">Se agregan la dirección y el enlace de Google Maps que guardes en Base de conocimiento.</p>
+        </div>
         <label>Zona horaria<input value={settings.timeZone} onChange={event => edit({ timeZone: event.target.value })}
           placeholder="America/Cancun" list="agenda-time-zones" required maxLength={80} /></label>
         <datalist id="agenda-time-zones">

@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { openDatabase } from './database.ts';
 import { AccountError, accountSchema, accountStore, businessSuspendedMessage, findBusinessSuspension, passwordHash, requireOwner, tokenHash, verifyPassword } from './accounts.ts';
 import { PortalSetupError, startupDiagnostic } from './startup-error.ts';
-import { knowledgeBusinessNameLimit } from '../types.ts';
 import type { Branding, Knowledge, KnowledgeContent } from '../types.ts';
 import type { PortalConfig } from './types.ts';
 import { whatsappConnections, whatsappConnectionSchema } from './whatsapp-connections.ts';
@@ -11,8 +10,9 @@ import { assistantUsage, assistantUsageSchema } from './assistant-usage.ts';
 import { assistantQuota, assistantQuotaMonth, assistantQuotaSchema } from './assistant-quota.ts';
 import { faqFiles, faqFilesSchema } from './faq-files.ts';
 import { agenda, agendaSchema } from './agenda.ts';
+import { blankKnowledge, readKnowledge } from './knowledge.ts';
 
-export const blankKnowledge = (): KnowledgeContent => ({ businessName: '', services: '', terms: '', quoting: '', tone: '', humanSupport: '', faqs: [] });
+export { blankKnowledge } from './knowledge.ts';
 
 interface DemoThread { contact: string; name: string; texts: string[]; minutes?: number; pending?: boolean }
 type BrandingRow = Omit<Branding, 'hasLogo'> & { hasLogo: boolean | number };
@@ -237,12 +237,7 @@ export async function openStore(config: PortalConfig) {
         return (row?.attempts ?? 31) <= 30;
       });
     },
-    async readKnowledge(businessId: string, accountName: string): Promise<Knowledge> {
-      const row = await get<{ content: string; version: number }>('SELECT content, version FROM @knowledge WHERE business_id = ?', businessId);
-      if (!row) throw new Error('Falta la guía del negocio.');
-      const saved: Omit<KnowledgeContent, 'businessName'> & { businessName?: string } = JSON.parse(row.content);
-      return { version: row.version, content: { ...saved, businessName: saved.businessName || accountName.slice(0, knowledgeBusinessNameLimit) } };
-    },
+    readKnowledge: (businessId: string, accountName: string) => readKnowledge(db, businessId, accountName),
     saveKnowledge(businessId: string, version: number, content: KnowledgeContent) {
       return transaction(async (tx): Promise<Knowledge | null> => {
         if (await findBusinessSuspension(tx, businessId)) throw new AccountError(403, businessSuspendedMessage);

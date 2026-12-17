@@ -5,6 +5,7 @@ export const agendaDays = [
 
 export interface AgendaSettings {
   enabled: boolean;
+  includeLocation: boolean;
   timeZone: string;
   weekdays: number[];
   opens: string;
@@ -13,7 +14,7 @@ export interface AgendaSettings {
 }
 
 export const defaultAgenda: AgendaSettings = {
-  enabled: false, timeZone: 'America/Cancun', weekdays: [1, 2, 3, 4, 5], opens: '09:00', closes: '17:00', duration: 30,
+  enabled: false, includeLocation: false, timeZone: 'America/Cancun', weekdays: [1, 2, 3, 4, 5], opens: '09:00', closes: '17:00', duration: 30,
 };
 
 export const demoClinic = {

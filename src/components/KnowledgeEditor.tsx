@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { ApiError, request } from '../client/api.ts';
 import { faqAttachmentAccept, faqAttachmentMaxBytes, faqAttachmentPath } from '../faq-attachment.ts';
 import { textLinks } from '../client/links.ts';
-import { knowledgeBusinessNameLimit, knowledgeFields } from '../types.ts';
+import { knowledgeAddressLimit, knowledgeBusinessNameLimit, knowledgeFields, knowledgeMapsUrlLimit } from '../types.ts';
 import type { Faq, FaqAttachment, Knowledge, KnowledgeField } from '../types.ts';
 
 const labels: Record<KnowledgeField, string> = {
@@ -11,7 +11,7 @@ const labels: Record<KnowledgeField, string> = {
   tone: 'Tono de atención', humanSupport: 'Cuándo canalizar al equipo',
 };
 const examples: Record<KnowledgeField, string> = {
-  services: 'Ej. Limpiezas dentales, resinas y ortodoncia. Agrega el enlace de Google Maps si quieres compartir la ubicación.',
+  services: 'Ej. Limpiezas dentales, resinas y ortodoncia.',
   terms: 'Ej. Atendemos de lunes a viernes de 9 a 18 h. Aceptamos efectivo y tarjeta.',
   quoting: 'Ej. Pregunta qué servicio necesita, en qué sucursal y qué día le conviene.',
   tone: 'Ej. Responde de tú, con un tono amable y directo.',
@@ -137,6 +137,20 @@ export function KnowledgeEditor({ visible, scope, mode, report, clearError }: Pr
               const businessName = event.target.value;
               setKnowledge(current => current && ({ ...current, content: { ...current.content, businessName } }));
             }} />
+          </label>
+          <label>Dirección del negocio
+            <input type="text" maxLength={knowledgeAddressLimit} value={knowledge.content.address} readOnly={!canEdit}
+              placeholder={canEdit ? 'Ej. Calle 24 Norte 150, Col. Centro, Playa del Carmen' : undefined} onChange={event => {
+                const address = event.target.value;
+                setKnowledge(current => current && ({ ...current, content: { ...current.content, address } }));
+              }} />
+          </label>
+          <label>Enlace de Google Maps
+            <input type="url" maxLength={knowledgeMapsUrlLimit} value={knowledge.content.googleMapsUrl} readOnly={!canEdit}
+              placeholder={canEdit ? 'Ej. https://maps.app.goo.gl/…' : undefined} onChange={event => {
+                const googleMapsUrl = event.target.value;
+                setKnowledge(current => current && ({ ...current, content: { ...current.content, googleMapsUrl } }));
+              }} />
           </label>
           {knowledgeFields.map(field => <label key={field}>{labels[field]}
             <textarea rows={field === 'humanSupport' ? 3 : 4} maxLength={3000} value={knowledge.content[field]} readOnly={!canEdit}
