@@ -1,6 +1,6 @@
 # Portal WhatsApp
 
-Piloto de atención manual con dos negocios. Cada cuenta abre su propia bandeja y base de conocimiento. El portal usa Next.js (Pages Router), React, TypeScript, Node.js 22 y PostgreSQL en Vercel. La demo local conserva SQLite y su archivo existente. Es una aplicación independiente del panel interno de Hago Páginas Web.
+Portal de atención por WhatsApp con respuestas automáticas de IA y atención humana. Cada negocio tiene su propia bandeja y base de conocimiento. El portal usa Next.js (Pages Router), React, TypeScript, Node.js 22 y PostgreSQL en Vercel. La demo local conserva SQLite y su archivo existente. Es una aplicación independiente del panel interno de Hago Páginas Web.
 
 ## Demo guiada
 
@@ -67,7 +67,7 @@ Cada pregunta frecuente admite un archivo PDF, JPG, PNG o WebP de hasta 4 MB, po
 
 1. Crea una clave de API de OpenAI para la agencia. Guarda `OPENAI_API_KEY` como variable sensible en **Production** de Vercel y vuelve a desplegar. El modelo predeterminado es `gpt-6.1-terra`. `OPENAI_MODEL` permite elegir otro modelo compatible con Responses, Structured Outputs y el nivel de razonamiento `low`. [Guía inicial de OpenAI](https://developers.openai.com/api/docs/quickstart) · [Modelo predeterminado](https://developers.openai.com/api/docs/models/gpt-6.1-terra)
 2. El dueño guarda su **Base de conocimiento** y usa **Asistente de IA → Chat de prueba**. Puede hacer preguntas de seguimiento, revisar cuándo el asistente pediría apoyo humano y elegir **Nuevo chat** para volver a probar desde cero tras ajustar la guía. La prueba usa la guía guardada y hasta los ocho mensajes previos. El historial se conserva en la página actual y el chat no envía mensajes a WhatsApp.
-3. El dueño puede activar las respuestas automáticas por negocio. Con WhatsApp conectado, la IA contesta mensajes entrantes de texto y canaliza al equipo cuando se necesita atención humana. Si la IA falla, la conversación queda pendiente de atención en la bandeja. Cada negocio inicia en atención manual.
+3. Cuando la agencia configura OpenAI, las respuestas automáticas quedan activadas por defecto para los negocios sin una preferencia guardada. Con WhatsApp conectado, la IA contesta mensajes entrantes de texto y canaliza al equipo cuando se necesita atención humana. El dueño puede desactivarlas en **Base de conocimiento → Asistente de IA**. Si la IA falla, la conversación queda pendiente de atención en la bandeja.
 
 En **Superadministrador → Uso de IA**, la agencia puede comparar negocios, consultar el gasto estimado y ajustar el cupo mensual de cada negocio. El reporte de OpenAI registra llamadas de prueba, llamadas automáticas, tokens y gasto estimado en USD. Las solicitudes sin datos de uso o con un modelo sin tarifa configurada quedan por estimar. El reporte y la configuración del cupo son exclusivos del superadministrador. [Tarifas de GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra)
 

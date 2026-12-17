@@ -101,7 +101,11 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
     await request('/knowledge', { cookie, method: 'PUT', body: guide });
   }
   const path = '/knowledge/assistant';
-  assert.deepEqual((await request(path, { cookie: cookieA })).data, { available: true, enabled: false });
+  assert.deepEqual((await request(path, { cookie: cookieA })).data, { available: true, enabled: true });
+  assert.equal((await request('/session', { cookie: cookieA })).data.assistantEnabled, true);
+  assert.deepEqual((await request(path, { cookie: cookieB })).data, { available: true, enabled: true });
+  await request(path, { cookie: cookieB, method: 'PUT', body: { enabled: false } });
+  assert.equal((await request('/session', { cookie: cookieB })).data.assistantEnabled, false);
   const invite = await post('/team/invitations', cookieA, { email: 'equipo@example.com' }, 201);
   await post('/invitations/accept', null, { token: new URL(invite.data.url).hash.slice(1), password });
   const collaborator = await login('equipo@example.com');
@@ -127,8 +131,6 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   assert.equal(modelInputs.length, 3);
   assert.equal(sent.length, 0);
   assert.deepEqual((await request('/conversations', { cookie: cookieA })).data.conversations, []);
-  await request(path, { cookie: cookieA, method: 'PUT', body: { enabled: true } });
-
   function message(business, body, from) {
     return { id: business.wabaId, changes: [{ field: 'messages', value: { metadata: { phone_number_id: business.phoneId },
       messages: [{ id: randomUUID(), from, timestamp: Math.floor(Date.now() / 1000).toString(), type: 'text', text: { body } }],

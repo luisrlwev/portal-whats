@@ -21,12 +21,15 @@ const leaseDuration = 45_000;
 const jobLifetime = 15 * 60_000;
 export interface AssistantJob { businessId: string; conversationId: string; messageId: string; inboundAt: number; lease: string }
 
+// A missing preference uses automatic replies. Only an explicit opt-out disables them.
+const allowsAutomaticReplies = (businessId: string) => `NOT EXISTS (
+  SELECT 1 FROM @assistant_settings settings WHERE settings.business_id = ${businessId} AND settings.enabled = 0)`;
+
 export async function isAssistantJobCurrent(query: Queries, job: AssistantJob) {
   return Boolean(await query.get(`SELECT 1 FROM @assistant_jobs j
-      JOIN @assistant_settings a ON a.business_id = j.business_id AND a.enabled = 1
       JOIN @conversations c ON c.business_id = j.business_id AND c.id = j.conversation_id
       WHERE j.business_id = ? AND j.conversation_id = ? AND j.message_id = ? AND j.lease = ? AND j.lease_until > ?
-        AND c.human_requested_at IS NULL
+        AND c.human_requested_at IS NULL AND ${allowsAutomaticReplies('j.business_id')}
         AND NOT EXISTS (SELECT 1 FROM @suspended_businesses s WHERE s.business_id = j.business_id)
         AND NOT EXISTS (SELECT 1 FROM @messages m WHERE m.business_id = j.business_id AND m.conversation_id = j.conversation_id
           AND m.direction = 'out' AND m.author = 'human' AND m.status <> 'failed' AND m.occurred_at >= j.inbound_at)`,
@@ -34,17 +37,15 @@ export async function isAssistantJobCurrent(query: Queries, job: AssistantJob) {
 }
 
 export function assistantJobs(db: Database) {
-  async function enabled(query: Queries, businessId: string) {
-    return Boolean(await query.get('SELECT 1 FROM @assistant_settings WHERE business_id = ? AND enabled = 1', businessId));
-  }
-
   function finish(query: Queries, job: AssistantJob) {
     return query.run(`DELETE FROM @assistant_jobs WHERE business_id = ? AND conversation_id = ? AND message_id = ? AND lease = ?`,
       job.businessId, job.conversationId, job.messageId, job.lease);
   }
 
   return {
-    enabled: (businessId: string) => enabled(db, businessId),
+    async enabled(businessId: string) {
+      return Boolean(await db.get(`SELECT 1 WHERE ${allowsAutomaticReplies('?')}`, businessId));
+    },
     setEnabled(businessId: string, ownerId: string, value: boolean) {
       return db.transaction(async tx => {
         await requireOwner(tx, { id: ownerId, businessId });
@@ -56,7 +57,7 @@ export function assistantJobs(db: Database) {
     async enqueue(query: Queries, businessId: string, conversationId: string, messageId: string, inboundAt: number) {
       if (inboundAt < Date.now() - jobLifetime) return;
       await query.run(`INSERT INTO @assistant_jobs AS current_job (business_id, conversation_id, message_id, inbound_at, queued_at)
-        SELECT ?, ?, ?, ?, ? FROM @assistant_settings WHERE business_id = ? AND enabled = 1
+        SELECT ?, ?, ?, ?, ? WHERE ${allowsAutomaticReplies('?')}
         ON CONFLICT (business_id, conversation_id) DO UPDATE SET message_id = excluded.message_id, inbound_at = excluded.inbound_at,
           queued_at = excluded.queued_at, lease = NULL, lease_until = 0 WHERE excluded.inbound_at >= current_job.inbound_at`,
       businessId, conversationId, messageId, inboundAt, Date.now(), businessId);
