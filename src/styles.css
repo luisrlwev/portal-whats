@@ -34,6 +34,8 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .brand { display: flex; align-items: center; gap: .7rem; font-size: 1.05rem; font-weight: 700; white-space: nowrap; }
 .brand-mark { display: grid; place-items: center; height: 2rem; width: 2rem; background: #cef0dc; color: #174934; border-radius: 50% 50% 50% 22%; line-height: 1; font-size: 1.3rem; padding-bottom: .35rem; }
 .login-shell { min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 440px); align-items: center; gap: clamp(2rem, 7vw, 7rem); max-width: 1180px; padding: clamp(1.4rem, 5vw, 5.8rem); margin: auto; }
+.login-logo { display: block; width: clamp(168px, 30vw, 224px); max-width: 100%; }
+.login-logo img { display: block; width: 100%; height: auto; }
 .login-intro h1 { max-width: 12ch; font-size: clamp(2.5rem, 6vw, 4.5rem); margin: 2rem 0 1.2rem; }
 .login-intro p { max-width: 32ch; color: var(--muted); font-size: 1.12rem; }
 .login-card { padding: clamp(1.2rem, 4vw, 2.4rem); border: 1px solid var(--line); border-radius: 20px; background: white; box-shadow: 0 16px 42px #173e2d0b; }

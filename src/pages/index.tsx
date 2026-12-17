@@ -3,6 +3,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useState } from 'react';
 import { PrivacyLinks } from '../components/PrivacyPage.tsx';
+import { SiteLogo } from '../components/SiteLogo.tsx';
 import { getPrivacyAvailability } from '../server/privacy.ts';
 import { agencyEmail, agencyName, portalLoginPath, siteName, siteOrigin } from '../site.ts';
 
@@ -29,12 +30,6 @@ const questions = [
   { title: '¿Quién decide qué horarios se pueden reservar?', answer: 'Tú defines los días de atención, la duración de las citas y las fechas bloqueadas. El asistente consulta los espacios libres antes de ofrecer un horario.' },
   { title: '¿Puedo responder desde el portal?', answer: 'Sí. Tu equipo tiene una bandeja donde puede leer, responder y dar seguimiento a las conversaciones del negocio.' },
 ];
-
-function LandingBrand() {
-  return <Link href="/" className="landing-brand">
-    <Image src="/citas-por-whats-logo.webp" alt={siteName} width={600} height={199} unoptimized />
-  </Link>;
-}
 
 function DemoButton({ inverse = false }: { inverse?: boolean }) {
   return <a className={`landing-button${inverse ? ' landing-button-inverse' : ''}`} href={demoRequest}>
@@ -87,7 +82,7 @@ export default function Landing({ privacyAvailable }: { privacyAvailable: boolea
     <a href="#inicio" className="landing-skip">Ir al contenido</a>
     <header className="landing-header">
       <div className="landing-container landing-header-inner">
-        <LandingBrand />
+        <SiteLogo className="landing-brand" />
         <nav className="landing-nav" aria-label="Sitio comercial">
           <a href="#como-funciona">Cómo funciona</a>
           <a href="#funciones">Funciones</a>
@@ -175,7 +170,7 @@ export default function Landing({ privacyAvailable }: { privacyAvailable: boolea
 
     <footer className="landing-footer">
       <div className="landing-container landing-footer-inner">
-        <div><LandingBrand /><p>Un servicio de {agencyName}.</p></div>
+        <div><SiteLogo className="landing-brand" /><p>Un servicio de {agencyName}.</p></div>
         <div className="landing-footer-links">
           <Link href={portalLoginPath}>Acceso a clientes</Link>
           {privacyAvailable && <PrivacyLinks />}

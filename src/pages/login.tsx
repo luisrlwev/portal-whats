@@ -10,6 +10,7 @@ import { Administration, TeamManagement } from '../components/Administration.tsx
 import { BrandingSettings } from '../components/BrandingSettings.tsx';
 import { AssistantPanel } from '../components/AssistantPanel.tsx';
 import { PrivacyLinks } from '../components/PrivacyPage.tsx';
+import { SiteLogo } from '../components/SiteLogo.tsx';
 import { whatsAppWarnings } from '../components/WhatsAppConnectionStatus.tsx';
 import { getPrivacyAvailability } from '../server/privacy.ts';
 import { Agenda } from '../components/Agenda.tsx';
@@ -70,7 +71,7 @@ function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
 
   return <main className="login-shell">
     <section className="login-intro">
-      <Brand />
+      <SiteLogo className="login-logo" />
       <h1>Atiende a tus clientes desde una sola bandeja.</h1>
       <p>Consulta tus conversaciones y ten a la mano la información de tu negocio.</p>
     </section>
