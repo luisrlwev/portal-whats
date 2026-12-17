@@ -17,13 +17,8 @@
 
 .landing-header { position: sticky; top: 0; z-index: 5; background: #f8f7eff5; border-bottom: 1px solid var(--landing-line); }
 .landing-header-inner { display: grid; grid-template-columns: 1fr auto 1fr; gap: 1.75rem; align-items: center; min-height: 76px; }
-.landing-brand { display: inline-flex; width: fit-content; gap: .66rem; align-items: center; color: var(--landing-ink); text-decoration: none;
-  font-size: 1.2rem; font-weight: 790; letter-spacing: -.05em; white-space: nowrap; }
-.landing-brand > span:last-child > span { color: var(--landing-green); font-weight: 630; }
-.landing-brand-mark { position: relative; flex: 0 0 34px; width: 34px; height: 34px; border-radius: 11px 11px 11px 4px; background: var(--landing-green); }
-.landing-brand-mark::before { content: ''; position: absolute; inset: 9px 8px 8px; border: 1.5px solid #f6f8e9; border-top-width: 4px; border-radius: 4px; }
-.landing-brand-mark::after { content: ''; position: absolute; left: 14px; top: 16px; width: 7px; height: 3px; border-left: 1.5px solid var(--landing-lime);
-  border-bottom: 1.5px solid var(--landing-lime); transform: rotate(-45deg); }
+.landing-brand { display: block; width: min(188px, 100%); }
+.landing-brand img { display: block; width: 100%; height: auto; }
 .landing-nav { display: flex; gap: clamp(1.2rem, 3vw, 2.75rem); }
 .landing-nav a, .landing-footer-links a { color: var(--landing-muted); text-decoration: none; font-size: .95rem; font-weight: 650; }
 .landing-nav a:hover, .landing-footer-links a:hover { color: var(--landing-green); text-decoration: underline; text-underline-offset: 4px; }
@@ -133,6 +128,7 @@
 }
 @media (max-width: 740px) {
   .landing-header-inner { grid-template-columns: minmax(0, 1fr) auto; min-height: 65px; gap: .6rem; }
+  .landing-brand { width: min(166px, 100%); }
   .landing-nav { display: none; }
   .landing-hero, .landing-flow, .landing-faq { grid-template-columns: 1fr; }
   .landing-hero { padding-block: 2.6rem 2.8rem; gap: 1.55rem; }
@@ -147,8 +143,6 @@
   .landing-faq h2 { max-width: none; }
 }
 @media (max-width: 375px) {
-  .landing-brand { gap: .43rem; font-size: 1.07rem; }
-  .landing-brand-mark { transform: scale(.87); transform-origin: left center; margin-inline-end: -.23rem; }
   .landing-login { padding-inline: .65rem; }
   .landing-hero h1 { font-size: clamp(2.9rem, 11vw, 3.8rem); }
 }

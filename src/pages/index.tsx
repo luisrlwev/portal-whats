@@ -32,8 +32,7 @@ const questions = [
 
 function LandingBrand() {
   return <Link href="/" className="landing-brand">
-    <span className="landing-brand-mark" aria-hidden="true" />
-    <span>Citas <span>por Whats</span></span>
+    <Image src="/citas-por-whats-logo.webp" alt={siteName} width={600} height={199} unoptimized />
   </Link>;
 }
 
