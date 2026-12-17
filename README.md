@@ -1,6 +1,8 @@
-# Portal WhatsApp
+# Citas por Whats
 
 Portal de atención por WhatsApp con respuestas automáticas de IA y atención humana. Cada negocio tiene su propia bandeja y base de conocimiento. El portal usa Next.js (Pages Router), React, TypeScript, Node.js 22 y PostgreSQL en Vercel. La demo local conserva SQLite y su archivo existente. Es una aplicación independiente del panel interno de Hago Páginas Web.
+
+La portada comercial vive en `/` y el acceso a clientes en `/login`. El botón de demo abre un correo preparado a `hola@hagopaginasweb.com`. El dominio principal es `https://citasporwhats.com`. La portada usa una foto generada con ImageGen de una dueña de estudio consultando su celular junto a un mostrador, con luz de tarde y tonos oliva y crema (`public/citas-por-whats-portada.webp`).
 
 ## Demo guiada
 
@@ -10,7 +12,7 @@ La demo funciona en el navegador con datos ficticios, funciona sin cuenta y no c
 
 ## Demo local
 
-Desde `C:\xampp\htdocs\portal-whats`, ejecuta `npm.cmd ci` y luego `npm.cmd run demo`. Abre [el portal local](http://127.0.0.1:8787) y selecciona **Flor de Marea** o **Taller Horizonte** en la pantalla de acceso. Los números, cuentas y mensajes de la demo son ficticios. La demo conserva sus cambios en `hpw-portal-whats-demo.sqlite`, en la carpeta temporal del usuario, y usa el mismo archivo que el piloto anterior.
+Desde `C:\xampp\htdocs\portal-whats`, ejecuta `npm.cmd ci` y luego `npm.cmd run demo`. Abre [el acceso local](http://127.0.0.1:8787/login) y selecciona **Flor de Marea** o **Taller Horizonte**. Los números, cuentas y mensajes de la demo son ficticios. La demo conserva sus cambios en `hpw-portal-whats-demo.sqlite`, en la carpeta temporal del usuario, y usa el mismo archivo que el piloto anterior.
 
 - Abre una conversación y responde manualmente con **Enviar**.
 - Usa **Simular mensaje** para recibir un texto de ejemplo. El texto «Hola, ¿puedo hablar con una persona?» crea un pendiente en **Piden atención**.
@@ -23,7 +25,7 @@ Desde `C:\xampp\htdocs\portal-whats`, ejecuta `npm.cmd ci` y luego `npm.cmd run 
 ## Activar los accesos en Vercel
 
 1. Conecta una base PostgreSQL exclusiva de `portal-whats`, por ejemplo Neon desde Vercel Marketplace. En las variables de entorno de **Production**, configura la URL privada con credenciales del servicio. El portal prefiere `DATABASE_URL_POOLED`, seguido de `DATABASE_URL` y `POSTGRES_URL`. El rol necesita permiso para crear y utilizar el esquema `portal_whats`. [PostgreSQL en Vercel](https://vercel.com/docs/postgres)
-2. Configura `PORTAL_ORIGIN=https://portal-whats.vercel.app` y despliega usando Next.js y la salida predeterminada de compilación. Las cuentas y sus datos se cargan desde PostgreSQL. En una instalación nueva, da de alta al superadministrador y crea los negocios desde **Negocios y usuarios**.
+2. Configura `PORTAL_ORIGIN=https://citasporwhats.com` para generar los enlaces del portal con el dominio principal y despliega usando Next.js. Los formularios de acceso admiten el dominio principal y el temporal `https://portal-whats.vercel.app` cuando ambos apuntan al mismo proyecto. Las cuentas y sus datos se cargan desde PostgreSQL. En una instalación nueva, da de alta al superadministrador y crea los negocios desde **Negocios y usuarios**.
 3. Si todavía tienes las variables del piloto, verifica los accesos de los negocios guardados en la base después de desplegar esta revisión. Luego elimina `BUSINESS_A_*` y `BUSINESS_B_*` de la configuración de `portal-whats` en Vercel y vuelve a desplegar.
 
 ## Dar de alta al superadministrador
@@ -79,7 +81,7 @@ El dueño recibe un aviso dentro del portal al llegar al **80%** y otro al agota
 
 ## Conectar un número que ya usa WhatsApp Business
 
-1. En la app de Meta de la agencia, agrega WhatsApp y crea una configuración de **Facebook Login for Business → WhatsApp Embedded Signup**. Autoriza `https://portal-whats.vercel.app` en **Allowed domains** y la página `https://portal-whats.vercel.app/conectar-whatsapp` en **Valid OAuth redirect URIs**. Prueba con una cuenta que tenga un rol en la app de Meta. Para dueños externos, completa la verificación de acceso como Tech Provider y solicita acceso avanzado a `whatsapp_business_management` y `whatsapp_business_messaging`. [Configurar Embedded Signup](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/implementation) · [Verificación de Tech Provider](https://developers.facebook.com/docs/development/release/tech-providers)
+1. En la app de Meta de la agencia, agrega WhatsApp y crea una configuración de **Facebook Login for Business → WhatsApp Embedded Signup**. Para autorizar números desde el dominio principal, agrega `https://citasporwhats.com` al SDK y `https://citasporwhats.com/conectar-whatsapp` en **Valid OAuth redirect URIs**. Conserva la configuración del dominio temporal mientras la uses en las pruebas. Prueba con una cuenta que tenga un rol en la app de Meta. Para dueños externos, completa la verificación de acceso como Tech Provider y solicita acceso avanzado a `whatsapp_business_management` y `whatsapp_business_messaging`. [Configurar Embedded Signup](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/implementation) · [Verificación de Tech Provider](https://developers.facebook.com/docs/development/release/tech-providers)
 2. En **Production** de Vercel, captura `META_APP_ID`, `META_APP_SECRET`, `META_GRAPH_VERSION` (por ejemplo `v27.0`), `META_VERIFY_TOKEN`, `META_WHATSAPP_TOKEN_KEY` y `META_WHATSAPP_CONFIG_ID`. El token de verificación lo eliges tú y debe tener al menos 24 caracteres. Genera una clave permanente de 32 bytes con `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`. Guarda los secretos en las variables sensibles de Vercel. La clave cifra los tokens que se guardan por negocio.
 3. Despliega el portal y registra `https://portal-whats.vercel.app/api/whatsapp/webhook` como callback del objeto `whatsapp_business_account`, usando tu `META_VERIFY_TOKEN`. Activa los campos `messages`, `smb_message_echoes` y `account_update`. [Webhooks de Coexistencia](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-business-app-users)
 4. El dueño abre **Conexión de WhatsApp**, elige en Meta el número que ya usa en WhatsApp Business y completa la autorización. Para este piloto de mensajes nuevos, omite compartir el historial cuando Meta te lo pregunte. Prueba enviando un mensaje al negocio desde otro número y respondiendo una vez desde el portal y otra desde el celular.
@@ -126,7 +128,7 @@ Para compartir la ubicación al confirmar una cita, el dueño guarda la direcci�
    Consulta {{4}} para ver la agenda completa o desactivar este aviso.
    ```
 
-   Ejemplos en ese orden: `17 de diciembre de 2026`, `2`, `09:00 Ana · 11:30 Luis`, `https://portal-whats.vercel.app`.
+   Ejemplos en ese orden: `17 de diciembre de 2026`, `2`, `09:00 Ana · 11:30 Luis`, `https://citasporwhats.com/login`.
 
 3. El dueño abre **Agenda → Resumen diario**, elige la hora, escribe su número receptor con código de país y activa el resumen. El receptor debe ser distinto del WhatsApp que el negocio usa como remitente. La vista muestra el estado del último intento. El resumen usa las citas de ese día, omite las canceladas e incluye un enlace al portal para ver el listado completo. Si el día está vacío, el resumen indica que hay cero citas. El horario y el destinatario se guardan por negocio.
 
@@ -137,3 +139,7 @@ Para compartir la ubicación al confirmar una cita, el dueño guarda la direcci�
 3. **Demo guiada.** Probar la bandeja, la atención manual y el asistente con datos ficticios.
 4. **Bandeja de equipo.** Buscar conversaciones, asignarlas y dar seguimiento a su estado.
 5. **Cupo mensual de IA.** El superadministrador ajusta el límite de conversaciones automáticas por negocio. El dueño recibe avisos dentro del portal.
+
+### Integraciones para una fase futura
+
+Después de validar WhatsApp con un negocio externo, retomar **Facebook Messenger** e **Instagram Direct**. Cada dueño podrá conectar su Página de Facebook o su cuenta profesional de Instagram desde el portal. La integración aprovechará la bandeja, la base de conocimiento, el asistente y la atención humana de cada negocio. Antes de ofrecerla a clientes, probar ambos canales con cuentas propias y tramitar los permisos de mensajería correspondientes en Meta.

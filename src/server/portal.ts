@@ -25,6 +25,7 @@ import { defaultAgenda, demoClinic } from '../agenda.ts';
 import { agendaDate, agendaSettingsInput, agendaToday } from './agenda.ts';
 import type { AgendaAction } from './agenda.ts';
 import { agendaDigestInput } from './agenda-digest.ts';
+import { originalPortalOrigin, siteOrigin } from '../site.ts';
 
 const cookieName = 'portal_whats_session';
 const maxWebhookBytes = 2 * 1024 * 1024;
@@ -153,6 +154,8 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
   if (config.database.kind === 'sqlite' && config.database.path !== ':memory:') mkdirSync(dirname(config.database.path), { recursive: true });
   const store = await openStore(config);
   if (config.demo) await seedDemo(store, config);
+  const alternateOrigin = config.origin === originalPortalOrigin ? siteOrigin : config.origin === siteOrigin ? originalPortalOrigin : null;
+  const alternateHost = alternateOrigin && new URL(alternateOrigin).host;
   const whatsapp = createWhatsApp(store, config, fetcher);
   const connections = new Map(config.businesses.map(business => [business.id, business]));
   const assistant = config.ai ? createAssistant(config.ai, config.origin, store.assistantUsage, fetcher) : undefined;
@@ -299,8 +302,9 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
       }
       const uploadingFaqFile = method === 'POST' && pathname === '/api/knowledge/faq-files';
       const expectedContentType = uploadingFaqFile ? /^application\/octet-stream(?:\s*;|$)/i : /^application\/json(?:\s*;|$)/i;
-      if ((method === 'POST' || method === 'PUT') && (req.headers.origin !== config.origin ||
-          !expectedContentType.test(req.headers['content-type'] ?? ''))) {
+      const sameOrigin = req.headers.origin === config.origin ||
+        (alternateOrigin && req.headers.origin === alternateOrigin && req.headers.host?.toLowerCase() === alternateHost);
+      if ((method === 'POST' || method === 'PUT') && (!sameOrigin || !expectedContentType.test(req.headers['content-type'] ?? ''))) {
         throw new HttpError(403, 'Solicitud no permitida.');
       }
       const token = req.headers.cookie?.match(new RegExp(`(?:^|;\\s*)${cookieName}=([0-9a-f]{64})(?:;|$)`))?.[1] ?? '';

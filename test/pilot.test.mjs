@@ -6,6 +6,7 @@ import test from 'node:test';
 import { loadConfig } from '../src/server/config.ts';
 import { createPortal } from '../src/server/portal.ts';
 import { startupDiagnostic } from '../src/server/startup-error.ts';
+import { originalPortalOrigin, siteOrigin } from '../src/site.ts';
 
 test('producción arranca sin variables por negocio y el diagnóstico protege las credenciales', () => {
   const stage = 'Inicio del servicio de acceso';
@@ -23,6 +24,28 @@ test('producción arranca sin variables por negocio y el diagnóstico protege la
   const driverError = new Error(`Cannot connect to ${env.DATABASE_URL_POOLED}`);
   assert.equal(startupDiagnostic(driverError, 'Conexión a PostgreSQL'), 'Conexión a PostgreSQL. Error sin código.');
   assert.equal(startupDiagnostic(Object.assign(driverError, { code: '28P01' }), 'Conexión a PostgreSQL'), 'Conexión a PostgreSQL [28P01]');
+});
+
+test('el acceso admite el dominio comercial en producción y exige que coincida con el host de la solicitud', async t => {
+  const config = loadConfig({ demo: true, env: {} });
+  const portal = await createPortal({ ...config, origin: originalPortalOrigin, demo: false, database: { kind: 'sqlite', path: ':memory:' } });
+  const server = createServer((req, res) => {
+    req.headers.host = req.headers['x-test-host'];
+    return portal.handle(req, res);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => { server.close(); await once(server, 'close'); await portal.close(); });
+
+  const { email, password } = config.businesses[0];
+  const submit = (origin, host) => fetch(`http://127.0.0.1:${server.address().port}/api/login`, {
+    method: 'POST', headers: { origin, 'x-test-host': host, 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
+  });
+  assert.equal((await submit(siteOrigin, 'otro.example')).status, 403);
+  assert.equal((await submit('https://otro.example', 'citasporwhats.com')).status, 403);
+  const response = await submit(siteOrigin, 'citasporwhats.com');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('set-cookie'), /HttpOnly; SameSite=Strict; Secure/);
 });
 
 test('dos negocios completan atención manual y mantienen separados la conexión, el historial y la guía', async t => {

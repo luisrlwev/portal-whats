@@ -329,7 +329,7 @@ test('el resumen por plantilla respeta la hora local, el destinatario y el aisla
   assert.equal(body.template.name, 'resumen_diario_citas');
   assert.equal(body.template.language.code, 'es_MX');
   assert.deepEqual(body.template.components[0].parameters.map(part => part.text),
-    ['17 de diciembre de 2026', '1', '09:00 Ana Demo', config.origin]);
+    ['17 de diciembre de 2026', '1', '09:00 Ana Demo', `${config.origin}/login`]);
   await webhook(b, { statuses: [{ id, status: 'delivered', biz_opaque_callback_data: body.biz_opaque_callback_data }] });
   assert.equal((await digest(ownerA)).last.status, 'accepted');
   await webhook(a, { statuses: [{ id, status: 'delivered', biz_opaque_callback_data: body.biz_opaque_callback_data }] });

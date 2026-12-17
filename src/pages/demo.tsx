@@ -6,6 +6,7 @@ import { AssistantPreviewChat } from '../components/AssistantPreviewChat.tsx';
 import { Inbox } from '../components/Inbox.tsx';
 import { demoScenarios } from '../demo-scenarios.ts';
 import type { DemoScenario } from '../demo-scenarios.ts';
+import { portalLoginPath, siteName } from '../site.ts';
 
 const steps = [
   { title: 'Explora la bandeja', label: 'Bandeja', instruction: 'Abre una conversación. En Piden atención verás los contactos que solicitaron hablar con una persona.' },
@@ -18,7 +19,7 @@ export default function GuidedDemoPage() {
   const [revision, setRevision] = useState(0);
 
   return <>
-    <Head><title>Demo guiada | Portal WhatsApp</title><meta name="description" content="Prueba la bandeja, la atención manual y el chat del asistente con negocios ficticios." /></Head>
+    <Head><title>{`Demo guiada | ${siteName}`}</title><meta name="description" content="Prueba la bandeja, la atención manual y el chat del asistente con negocios ficticios." /></Head>
     <DemoWorkspace key={`${scenario.id}-${revision}`} scenario={scenario}
       onChoose={setScenario} onReset={() => setRevision(value => value + 1)} />
   </>;
@@ -57,7 +58,7 @@ function DemoWorkspace({ scenario, onChoose, onReset }: {
         {steps.map(({ label }, index) => <button key={label} type="button" aria-current={index === step ? 'step' : undefined}
           onClick={() => navigate(index)}>{label}</button>)}
       </nav>
-      <div className="sidebar-footer"><a className="sidebar-link" href="/">Iniciar sesión</a></div>
+      <div className="sidebar-footer"><a className="sidebar-link" href={portalLoginPath}>Iniciar sesión</a></div>
     </aside>
     <main className="workspace">
       <header className="workspace-header">

@@ -4,6 +4,7 @@ import type { FormEvent } from 'react';
 import { errorMessage, request } from '../client/api.ts';
 import { PrivacyLinks } from '../components/PrivacyPage.tsx';
 import { getPrivacyAvailability } from '../server/privacy.ts';
+import { portalLoginPath, siteName } from '../site.ts';
 
 export const getStaticProps = getPrivacyAvailability;
 
@@ -34,10 +35,10 @@ export default function InvitationPage({ privacyAvailable }: { privacyAvailable:
     finally { setBusy(false); }
   }
 
-  return <><Head><title>Activar acceso | Portal WhatsApp</title></Head>
+  return <><Head><title>{`Activar acceso | ${siteName}`}</title></Head>
     <main className="invitation-shell"><section className="login-card">
       <h1>Activa tu acceso</h1>
-      {done ? <div className="invitation-result"><p role="status">Tu contraseña quedó guardada. Entra con el correo de la invitación.</p><a href="/">Ir a iniciar sesión</a></div> :
+      {done ? <div className="invitation-result"><p role="status">Tu contraseña quedó guardada. Entra con el correo de la invitación.</p><a href={portalLoginPath}>Ir a iniciar sesión</a></div> :
         token === null ? <p role="status">Cargando invitación…</p> :
         /^[a-f0-9]{64}$/.test(token) ? <form method="post" action="/api/invitations/accept" onSubmit={activate}>
           <label>Nueva contraseña<input name="password" type="password" minLength={16} maxLength={256} autoComplete="new-password" required /></label>

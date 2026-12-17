@@ -5,6 +5,7 @@ import { loadFacebook } from '../client/facebook-sdk.ts';
 import type { FacebookConfig } from '../client/facebook-sdk.ts';
 import { WhatsAppConnectionStatus } from '../components/WhatsAppConnectionStatus.tsx';
 import type { WhatsAppStatus } from '../types.ts';
+import { portalLoginPath, siteName } from '../site.ts';
 
 interface Connection extends WhatsAppStatus {
   sdk: FacebookConfig | null;
@@ -115,7 +116,7 @@ export default function ConnectWhatsApp() {
   }
 
   const canRetry = connection && !connection.subscribed && (connection.status === 'pending' || connection.status === 'expiring');
-  return <><Head><title>Conexión de WhatsApp | Portal WhatsApp</title></Head>
+  return <><Head><title>{`Conexión de WhatsApp | ${siteName}`}</title></Head>
     <main className="invitation-shell"><section className="login-card">
       <h1>Conexión de WhatsApp</h1>
       <div className="invitation-result">
@@ -139,7 +140,7 @@ export default function ConnectWhatsApp() {
           {prepared && <button type="button" className="secondary" onClick={cancel}>Cancelar intento</button>}
         </> : <p>La agencia aún tiene que habilitar la conexión con Meta.</p>)}
         {error && <p className="error" role="alert">{error}</p>}
-        <a href="/">Volver al portal</a>
+        <a href={portalLoginPath}>Volver al portal</a>
       </div>
     </section></main>
   </>;
