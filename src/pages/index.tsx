@@ -2,21 +2,25 @@ import Head from 'next/head';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useState } from 'react';
+import type { GetStaticProps } from 'next';
+import { DemoRequestForm } from '../components/DemoRequestForm.tsx';
+import { demoWhatsAppNumber } from '../demo-request.ts';
 import { PrivacyLinks } from '../components/PrivacyPage.tsx';
 import { SiteLogo } from '../components/SiteLogo.tsx';
 import { getPrivacyAvailability } from '../server/privacy.ts';
-import { agencyEmail, agencyName, portalLoginPath, siteName, siteOrigin } from '../site.ts';
+import { agencyDemoWhatsApp, agencyName, portalLoginPath, siteName, siteOrigin } from '../site.ts';
 
-export const getStaticProps = getPrivacyAvailability;
+interface LandingProps { privacyAvailable: boolean; demoNumber: string | null }
+
+export const getStaticProps: GetStaticProps<LandingProps> = async context => {
+  const result = await getPrivacyAvailability(context);
+  const privacyAvailable = 'props' in result && (await result.props).privacyAvailable;
+  return { props: { privacyAvailable, demoNumber: demoWhatsAppNumber(process.env.DEMO_WHATSAPP_NUMBER ?? agencyDemoWhatsApp) } };
+};
 
 const cover = '/citas-por-whats-portada.webp';
 const pageTitle = 'Citas por Whats | Recibe y confirma citas por WhatsApp';
 const description = 'Responde preguntas por WhatsApp, ofrece horarios libres y guarda cada reserva en la agenda de tu equipo. Solicita una demo de Citas por Whats.';
-const demoRequest = `mailto:${agencyEmail}?${new URLSearchParams({
-  subject: `Solicitud de demo de ${siteName}`,
-  body: 'Hola, me interesa una demo de Citas por Whats.\r\n\r\nMi nombre:\r\nNombre del negocio:\r\nWhatsApp de contacto:\r\nHorario para la demo:\r\n',
-}).toString().replaceAll('+', '%20')}`;
-
 const times = ['10:30 a. m.', '12:00 p. m.'];
 
 const features = [
@@ -31,8 +35,8 @@ const questions = [
   { title: '¿Puedo responder desde el portal?', answer: 'Sí. Tu equipo tiene una bandeja donde puede leer, responder y dar seguimiento a las conversaciones del negocio.' },
 ];
 
-function DemoButton({ inverse = false }: { inverse?: boolean }) {
-  return <a className={`landing-button${inverse ? ' landing-button-inverse' : ''}`} href={demoRequest}>
+function DemoButton() {
+  return <a className="landing-button" href="#solicitar-demo">
     Solicitar una demo <span aria-hidden="true">↗</span>
   </a>;
 }
@@ -59,7 +63,7 @@ function BookingExample() {
   </div>;
 }
 
-export default function Landing({ privacyAvailable }: { privacyAvailable: boolean }) {
+export default function Landing({ privacyAvailable, demoNumber }: LandingProps) {
   return <div className="landing">
     <Head>
       <title>{pageTitle}</title>
@@ -186,13 +190,7 @@ export default function Landing({ privacyAvailable }: { privacyAvailable: boolea
         </div>
       </section>
 
-      <section className="landing-container landing-final" aria-labelledby="landing-final-title">
-        <div>
-          <h2 id="landing-final-title">Ve cómo funcionaría con tu negocio.</h2>
-          <p>Pide una demo y revisamos juntos cómo atiendes y reservas hoy.</p>
-        </div>
-        <DemoButton inverse />
-      </section>
+      <DemoRequestForm number={demoNumber} />
     </main>
 
     <footer className="landing-footer">

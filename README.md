@@ -2,7 +2,7 @@
 
 Portal de atención por WhatsApp con respuestas automáticas de IA y atención humana. Cada negocio tiene su propia bandeja y base de conocimiento. El portal usa Next.js (Pages Router), React, TypeScript, Node.js 22 y PostgreSQL en Vercel. La demo local conserva SQLite y su archivo existente. Es una aplicación independiente del panel interno de Hago Páginas Web.
 
-La portada comercial vive en `/` y el acceso a clientes en `/login`. El botón de demo abre un correo preparado a `hola@hagopaginasweb.com`. El dominio principal es `https://citasporwhats.com`. La portada usa una foto generada con ImageGen de una dueña de estudio consultando su celular junto a un mostrador, con luz de tarde y tonos oliva y crema (`public/citas-por-whats-portada.webp`).
+La portada comercial vive en `/` y el acceso a clientes en `/login`. Los botones **Solicitar una demo** llevan a un formulario que prepara un mensaje para el WhatsApp del asistente de la agencia. Para cambiar el número público de destino, configura `DEMO_WHATSAPP_NUMBER` en Vercel con el nuevo número en formato internacional y vuelve a desplegar. El visitante confirma el envío desde WhatsApp. Si falta el número, la portada ofrece solicitar la demo por correo. El dominio principal es `https://citasporwhats.com`. La portada usa una foto generada con ImageGen de una dueña de estudio consultando su celular junto a un mostrador, con luz de tarde y tonos oliva y crema (`public/citas-por-whats-portada.webp`).
 
 ## Demo guiada
 

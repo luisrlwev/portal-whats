@@ -4,3 +4,4 @@ export const originalPortalOrigin = 'https://portal-whats.vercel.app';
 export const portalLoginPath = '/login';
 export const agencyName = 'Hago Páginas Web';
 export const agencyEmail = 'hola@hagopaginasweb.com';
+export const agencyDemoWhatsApp = '525660748321';
