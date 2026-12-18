@@ -151,6 +151,22 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .knowledge-card :is(input, textarea)::placeholder { color: var(--muted); opacity: 1; font-weight: 400; }
 .admin-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1rem; }
 .admin-card { display: grid; gap: .85rem; border: 1px solid var(--line); border-radius: 16px; background: white; padding: 1.2rem; }
+.onboarding { display: grid; gap: 1rem; max-width: 840px; }
+.onboarding-summary { display: grid; gap: .55rem; padding: 1.15rem; background: var(--mint); border: 1px solid var(--line); border-radius: 13px; }
+.onboarding-summary progress { width: 100%; height: .65rem; accent-color: var(--green); }
+.onboarding-steps { display: grid; gap: .75rem; list-style: none; margin: 0; padding: 0; }
+.onboarding-step { display: grid; justify-items: start; gap: .65rem; min-width: 0; padding: 1.05rem 1.15rem; border: 1px solid var(--line); border-radius: 13px; background: white; }
+.onboarding-step-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: .35rem .85rem; width: 100%; justify-content: space-between; }
+.onboarding-step > p, .onboarding-test p { max-width: 72ch; color: var(--muted); }
+.onboarding-step .onboarding-done { color: var(--green-dark); font-weight: 700; }
+.onboarding-pending { color: var(--muted); font-size: .9rem; }
+.onboarding-test { display: grid; justify-items: start; gap: .65rem; width: 100%; padding: .85rem; background: var(--paper); border: 1px solid var(--line); border-radius: 9px; }
+.onboarding-test label { width: 100%; }
+.onboarding-test textarea { width: 100%; }
+.onboarding-test ul { margin: 0; padding-left: 1.2rem; }
+.onboarding-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.onboarding-return { margin-bottom: 1rem; }
+.onboarding-inline { background: transparent; color: var(--green-dark); text-decoration: underline; padding: 0; }
 .admin-card select { font: inherit; color: var(--ink); background: white; border: 1px solid var(--line); border-radius: 8px; padding: .6rem; width: 100%; }
 .admin-invitation { margin-top: 1rem; }
 .admin-directory, .admin-directory ul { list-style: none; margin: 0; padding: 0; }

@@ -443,8 +443,22 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         const status = owner && signup ? whatsappStatus(await store.whatsappConnections.read(businessId)) : null;
         return json(res, { name, email: account.email, displayPhone, demo: config.demo, connected: await isConnected(business.id), businessRole: owner ? 'owner' : 'collaborator',
           ...(status && { whatsappStatus: status.status }),
+          ...(owner && !config.demo && await store.onboarding.opensOnLogin(businessId) && { openOnboarding: true }),
           ...(assistant && owner && { assistantQuota: await store.assistantQuota.notice(business.id) }),
           ...(assistant && { assistantEnabled: await store.assistantJobs.enabled(business.id) }) });
+      }
+      if (pathname === '/api/onboarding' && (method === 'GET' || method === 'POST')) {
+        if (account.role !== 'member' || !account.owner || config.demo) throw new HttpError(403, 'El recorrido está disponible para el dueño del negocio.');
+        const capabilities = {
+          assistantAvailable: Boolean(assistant),
+          assistantEnabled: Boolean(assistant && await store.assistantJobs.enabled(businessId)),
+          whatsappAvailable: Boolean(signup),
+          whatsappConnected: await isConnected(businessId),
+        };
+        if (method === 'GET') return json(res, await store.onboarding.progress(business, capabilities));
+        const { action } = objectFields(parseJson(await rawBody(req, 1000)));
+        if (action !== 'later' && action !== 'start-test' && action !== 'finish') throw new HttpError(400, 'Selecciona un paso válido.');
+        return json(res, await store.onboarding.update(business, { id: account.id, businessId }, capabilities, action));
       }
       if (pathname.startsWith('/api/whatsapp/connection')) {
         if (account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede conectar WhatsApp.');
@@ -602,7 +616,9 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
           const history = previewContext(context);
           if (!await store.recordLoginAttempt(`assistant-preview:${account.id}`)) throw new HttpError(429, 'Espera unos minutos antes de hacer otra prueba.');
           const guide = await store.readKnowledge(business.id, business.name);
-          return json(res, wantsPerson(text) ? assistantHandoff : await assistant({ businessId, source: 'preview' }, guide.content, text, history));
+          const answer = wantsPerson(text) ? assistantHandoff : await assistant({ businessId, source: 'preview' }, guide.content, text, history);
+          if (!config.demo && !answer.handoff) await store.onboarding.recordPreview(businessId, guide.version);
+          return json(res, answer);
         }
         throw new HttpError(405, 'Método no permitido.');
       }

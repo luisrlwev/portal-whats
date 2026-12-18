@@ -200,6 +200,7 @@ export function accountStore(db: Database, initialKnowledge: string) {
         const id = randomUUID();
         await tx.run('INSERT INTO @businesses (id,name,waba_id,phone_id) VALUES (?,?,?,?)', id, name, '', `pending:${id}`);
         await tx.run('INSERT INTO @knowledge VALUES (?, ?, 1)', id, initialKnowledge);
+        await tx.run('INSERT INTO @business_onboarding (business_id, open_on_login) VALUES (?, 1)', id);
         const invitation = await invitePending(tx, undefined, email, id);
         await tx.run('INSERT INTO @business_owners (business_id, account_id) VALUES (?, ?)', id, invitation.accountId);
         return invitation;

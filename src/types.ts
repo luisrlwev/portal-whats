@@ -25,9 +25,22 @@ export interface WhatsAppStatus {
 export interface Session {
   name: string; email: string; displayPhone: string; demo: boolean; connected: boolean; businessRole: BusinessRole;
   assistantEnabled?: boolean;
+  openOnboarding?: boolean;
   assistantQuota?: AssistantQuotaStatus;
   whatsappStatus?: WhatsAppStatus['status'];
 }
+export interface OnboardingProgress {
+  knowledge: boolean;
+  agenda: boolean;
+  preview: boolean;
+  assistantAvailable: boolean;
+  assistantEnabled: boolean;
+  whatsappAvailable: boolean;
+  whatsappConnected: boolean;
+  test: { message: string; received: boolean; replyDelivered: boolean; bookingConfirmed: boolean } | null;
+  completed: boolean;
+}
+
 export interface AdminSession { role: 'superadmin'; email: string }
 export type PortalSession = Session | AdminSession;
 export interface AdminMember { id: string; email: string; active: boolean; suspended: boolean; businessRole: BusinessRole }

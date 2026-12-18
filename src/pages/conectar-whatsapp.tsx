@@ -18,12 +18,14 @@ const phaseLabels: Record<Phase, string> = { preparing: 'Preparando Meta…', au
 export default function ConnectWhatsApp() {
   const [connection, setConnection] = useState<Connection | null>(null);
   const [loading, setLoading] = useState(true);
+  const [fromOnboarding, setFromOnboarding] = useState(false);
   const [phase, setPhase] = useState<Phase | null>(null);
   const [error, setError] = useState('');
   const [prepared, setPrepared] = useState<{ sdk: Awaited<ReturnType<typeof loadFacebook>>; attempt: string; reconnect: boolean } | null>(null);
   const cleanup = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    setFromOnboarding(window.location.hash === '#configuracion');
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
     request<Connection>(path, 'GET', undefined, signal).then(setConnection).catch(failure => {
@@ -140,7 +142,7 @@ export default function ConnectWhatsApp() {
           {prepared && <button type="button" className="secondary" onClick={cancel}>Cancelar intento</button>}
         </> : <p>La agencia aún tiene que habilitar la conexión con Meta.</p>)}
         {error && <p className="error" role="alert">{error}</p>}
-        <a href={portalLoginPath}>Volver al portal</a>
+        {fromOnboarding ? <a href={`${portalLoginPath}#configuracion`}>Volver al recorrido</a> : <a href={portalLoginPath}>Volver al portal</a>}
       </div>
     </section></main>
   </>;

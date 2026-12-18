@@ -15,7 +15,9 @@ function delivery(status: string | null) {
   return 'Envío sin confirmar';
 }
 
-export function Agenda({ owner, report, clearError }: { owner: boolean; report: (error: unknown) => void; clearError: () => void }) {
+export function Agenda({ owner, initialView = 'calendar', report, clearError }: {
+  owner: boolean; initialView?: 'calendar' | 'settings'; report: (error: unknown) => void; clearError: () => void;
+}) {
   const [data, setData] = useState<AgendaReport | null>(null);
   const [settings, setSettings] = useState<AgendaSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -23,7 +25,7 @@ export function Agenda({ owner, report, clearError }: { owner: boolean; report: 
   const [notice, setNotice] = useState('');
   const [date, setDate] = useState('');
   const [cancelling, setCancelling] = useState<string | null>(null);
-  const [view, setView] = useState<'calendar' | 'appointments' | 'settings' | 'digest'>('calendar');
+  const [view, setView] = useState<'calendar' | 'appointments' | 'settings' | 'digest'>(initialView);
   const [refreshKey, setRefreshKey] = useState(0);
   const [customerAppointment, setCustomerAppointment] = useState<string | null>(null);
   const customerDialog = useRef<HTMLDialogElement>(null);

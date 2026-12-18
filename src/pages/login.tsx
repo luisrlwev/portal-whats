@@ -11,6 +11,8 @@ import { BrandingSettings } from '../components/BrandingSettings.tsx';
 import { AssistantPanel } from '../components/AssistantPanel.tsx';
 import { PrivacyLinks } from '../components/PrivacyPage.tsx';
 import { SiteLogo } from '../components/SiteLogo.tsx';
+import { Onboarding } from '../components/Onboarding.tsx';
+import type { OnboardingTarget } from '../components/Onboarding.tsx';
 import { whatsAppWarnings } from '../components/WhatsAppConnectionStatus.tsx';
 import { getPrivacyAvailability } from '../server/privacy.ts';
 import { Agenda } from '../components/Agenda.tsx';
@@ -95,8 +97,17 @@ function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
   </main>;
 }
 
+type WorkspacePage = 'inbox' | 'knowledge' | 'team' | 'branding' | 'agenda' | 'setup';
+const workspaceTitles: Record<WorkspacePage, string> = {
+  inbox: 'Conversaciones', knowledge: 'Base de conocimiento', team: 'Equipo', branding: 'Personalización', agenda: 'Agenda', setup: 'Configuración inicial',
+};
+
 function Workspace({ session, onEnd, onSupportEnd }: { session: Session | SupportAccess; onEnd: (message: string) => void; onSupportEnd: () => void }) {
-  const [page, setPage] = useState<'inbox' | 'knowledge' | 'team' | 'branding' | 'agenda'>('inbox');
+  const owner = 'businessRole' in session && session.businessRole === 'owner';
+  const canSetUp = owner && !session.demo;
+  const [page, setPage] = useState<WorkspacePage>(() => canSetUp &&
+    (session.openOnboarding || (typeof window !== 'undefined' && window.location.hash === '#configuracion')) ? 'setup' : 'inbox');
+  const [setupTarget, setSetupTarget] = useState<OnboardingTarget | null>(null);
   const [showKnowledge, setShowKnowledge] = useState(false);
   const [error, setError] = useState('');
   const [loggingOut, setLoggingOut] = useState(false);
@@ -107,8 +118,9 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
   const [brandingReload, setBrandingReload] = useState(0);
   const [whatsappStatus, setWhatsAppStatus] = useState(session.whatsappStatus);
   const portal = useRef<HTMLDivElement>(null);
+  const workspaceHeading = useRef<HTMLHeadingElement>(null);
+  const focusWorkspace = useRef(false);
   const inbox = page === 'inbox';
-  const owner = 'businessRole' in session && session.businessRole === 'owner';
   const demoAgenda = session.demo && session.email === demoClinic.email;
   const support = 'id' in session ? session : null;
   const scope = support ? `/admin/support/${support.id}` : '';
@@ -157,6 +169,23 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
   const clearError = useCallback(() => setError(''), []);
 
   useEffect(() => {
+    if (!focusWorkspace.current) return;
+    focusWorkspace.current = false;
+    workspaceHeading.current?.focus();
+  }, [page, setupTarget]);
+
+  function navigate(next: WorkspacePage, target: OnboardingTarget | null = null) {
+    if (next !== page || target !== setupTarget) focusWorkspace.current = true;
+    if (next === 'knowledge') setShowKnowledge(true);
+    if (window.location.hash === '#configuracion') {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    }
+    setSetupTarget(target);
+    setPage(next);
+    clearError();
+  }
+
+  useEffect(() => {
     const controller = new AbortController();
     setLoadingBranding(true);
     request<Branding>(`${scope}/branding`, 'GET', undefined, controller.signal).then(setBranding).catch(report).finally(() => {
@@ -196,18 +225,19 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
         <strong>{session.name}</strong><span>{session.displayPhone || 'Número por configurar'}</span>
       </div>
       <nav aria-label="Portal">
-        <button type="button" aria-current={inbox ? 'page' : undefined} onClick={() => { setPage('inbox'); clearError(); }}>Conversaciones</button>
-        {!support && <button type="button" aria-current={page === 'agenda' ? 'page' : undefined} onClick={() => { setPage('agenda'); clearError(); }}>Agenda</button>}
-        <button type="button" aria-current={page === 'knowledge' ? 'page' : undefined} onClick={() => { setShowKnowledge(true); setPage('knowledge'); clearError(); }}>Base de conocimiento</button>
-        {owner && <button type="button" aria-current={page === 'team' ? 'page' : undefined} onClick={() => { setPage('team'); clearError(); }}>Equipo</button>}
-        {owner && <button type="button" aria-current={page === 'branding' ? 'page' : undefined} onClick={() => { setPage('branding'); clearError(); }}>Personalización</button>}
+        {canSetUp && <button type="button" aria-current={page === 'setup' ? 'page' : undefined} onClick={() => navigate('setup')}>Configuración inicial</button>}
+        <button type="button" aria-current={inbox ? 'page' : undefined} onClick={() => navigate('inbox')}>Conversaciones</button>
+        {!support && <button type="button" aria-current={page === 'agenda' ? 'page' : undefined} onClick={() => navigate('agenda')}>Agenda</button>}
+        <button type="button" aria-current={page === 'knowledge' ? 'page' : undefined} onClick={() => navigate('knowledge')}>Base de conocimiento</button>
+        {owner && <button type="button" aria-current={page === 'team' ? 'page' : undefined} onClick={() => navigate('team')}>Equipo</button>}
+        {owner && <button type="button" aria-current={page === 'branding' ? 'page' : undefined} onClick={() => navigate('branding')}>Personalización</button>}
         {owner && !session.demo && <a className="sidebar-link" href="/conectar-whatsapp">Conexión de WhatsApp</a>}
       </nav>
       <div className="sidebar-footer"><span>{session.email}</span><button type="button" disabled={loggingOut} onClick={() => void logout()}>{support ? 'Volver a administración' : 'Cerrar sesión'}</button></div>
     </aside>
     <main className="workspace">
       <div className="workspace-header">
-        <div><h1>{{ inbox: 'Conversaciones', knowledge: 'Base de conocimiento', team: 'Equipo', branding: 'Personalización', agenda: 'Agenda' }[page]}</h1>
+        <div><h1 ref={workspaceHeading} tabIndex={-1}>{workspaceTitles[page]}</h1>
           {support ? <p>Estás consultando {session.name}. El acceso dura hasta 15 minutos.</p> :
             page === 'knowledge' && <p>{owner ? 'Consulta y actualiza la guía que usa tu equipo.' : 'Consulta la guía y agrega preguntas frecuentes.'}</p>}</div>
         <div className="header-pills">{support ? <span className="pill demo">Soporte · Solo lectura</span> : <span className="pill manual">{demoAgenda ? 'Agenda de prueba' : assistantEnabled && assistantQuota !== 'paused' ? 'Atención con IA' : 'Atención manual'}</span>}{session.demo && <span className="pill demo">Demo local</span>}</div>
@@ -216,11 +246,15 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
       {whatsAppWarning && <p className="warning notice" role="status">{whatsAppWarning} <a href="/conectar-whatsapp">Revisar conexión</a></p>}
       {quotaNotice && <p className="warning notice" role="status">{quotaNotice}</p>}
       {inbox && !session.connected && !whatsAppWarning && <p className="notice" role="status">WhatsApp está pendiente de conexión.</p>}
+      {page === 'setup' && canSetUp && <Onboarding
+        onOpen={target => navigate(target === 'agenda' ? 'agenda' : 'knowledge', target)}
+        onExit={() => navigate('inbox')} report={report} clearError={clearError} />}
+      {setupTarget && <button className="secondary onboarding-return" type="button" onClick={() => navigate('setup')}>Volver al recorrido</button>}
       <Inbox visible={inbox} demo={session.demo && !support} scope={scope} report={report} clearError={clearError} />
-      {showKnowledge && owner && <AssistantPanel visible={page === 'knowledge'} quota={assistantQuota} onEnabled={setAssistantEnabled} report={report} clearError={clearError} />}
-      {showKnowledge && <KnowledgeEditor visible={page === 'knowledge'} scope={scope} mode={support ? 'read' : owner ? 'edit' : 'append'} report={report} clearError={clearError} />}
+      {showKnowledge && owner && <AssistantPanel visible={page === 'knowledge' && setupTarget !== 'knowledge'} quota={assistantQuota} onEnabled={setAssistantEnabled} report={report} clearError={clearError} />}
+      {showKnowledge && <KnowledgeEditor visible={page === 'knowledge' && setupTarget !== 'preview'} scope={scope} mode={support ? 'read' : owner ? 'edit' : 'append'} report={report} clearError={clearError} />}
       {page === 'team' && owner && <TeamManagement onExpired={onEnd} />}
-      {page === 'agenda' && !support && <Agenda owner={owner} report={report} clearError={clearError} />}
+      {page === 'agenda' && !support && <Agenda owner={owner} initialView={setupTarget === 'agenda' ? 'settings' : 'calendar'} report={report} clearError={clearError} />}
       {page === 'branding' && owner && (branding ? <BrandingSettings branding={branding} onSave={setBranding} report={report} clearError={clearError} /> :
         loadingBranding ? <p role="status">Cargando personalización…</p> :
           <button type="button" className="secondary" onClick={() => { clearError(); setBrandingReload(value => value + 1); }}>Volver a cargar</button>)}

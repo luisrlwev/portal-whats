@@ -11,6 +11,7 @@ import { assistantQuota, assistantQuotaMonth, assistantQuotaSchema } from './ass
 import { faqFiles, faqFilesSchema } from './faq-files.ts';
 import { agenda, agendaSchema } from './agenda.ts';
 import { agendaDigests, agendaDigestSchema } from './agenda-digest.ts';
+import { onboardingSchema, onboardingStore } from './onboarding.ts';
 import { blankKnowledge, readKnowledge } from './knowledge.ts';
 
 export { blankKnowledge } from './knowledge.ts';
@@ -98,6 +99,7 @@ export async function openStore(config: PortalConfig) {
       await exec(assistantQuotaSchema);
       await exec(faqFilesSchema);
       await exec(agendaSchema);
+      await exec(onboardingSchema);
       await exec(agendaDigestSchema);
       if (!await get("SELECT id FROM @portal_migrations WHERE id = 'whatsapp-audio-v1'")) {
         await exec(`
@@ -202,6 +204,7 @@ export async function openStore(config: PortalConfig) {
     assistantUsage: assistantUsage(db),
     assistantQuota: assistantQuota(db),
     agenda: agenda(db),
+    onboarding: onboardingStore(db),
     agendaDigests: agendaDigests(db, config.origin),
     faqFiles: faqFiles(db),
     business(businessId: string) {
