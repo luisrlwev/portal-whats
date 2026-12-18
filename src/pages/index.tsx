@@ -1,7 +1,7 @@
 import Head from 'next/head';
 import Image from 'next/image';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { GetStaticProps } from 'next';
 import { DemoRequestForm } from '../components/DemoRequestForm.tsx';
 import { demoWhatsAppNumber } from '../demo-request.ts';
@@ -35,6 +35,35 @@ const questions = [
   { title: '¿Puedo responder desde el portal?', answer: 'Sí. Tu equipo tiene una bandeja donde puede leer, responder y dar seguimiento a las conversaciones del negocio.' },
 ];
 
+function useLandingReveals() {
+  const landing = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = landing.current;
+    if (!root || !('IntersectionObserver' in window) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.classList.remove('landing-reveal-pending');
+        observer.unobserve(entry.target);
+      }
+    }, { rootMargin: '0px 0px -6% 0px' });
+
+    const elements = Array.from(root.querySelectorAll<HTMLElement>('[data-reveal]'))
+      .filter(element => element.getBoundingClientRect().top >= window.innerHeight);
+    for (const element of elements) {
+      element.classList.add('landing-reveal-ready', 'landing-reveal-pending');
+      observer.observe(element);
+    }
+
+    return () => {
+      observer.disconnect();
+      for (const element of elements) element.classList.remove('landing-reveal-ready', 'landing-reveal-pending');
+    };
+  }, []);
+  return landing;
+}
+
 function DemoButton() {
   return <a className="landing-button" href="#solicitar-demo">
     Solicitar una demo <span aria-hidden="true">↗</span>
@@ -44,7 +73,7 @@ function DemoButton() {
 function BookingExample() {
   const [selected, setSelected] = useState<string | null>(null);
 
-  return <div className="landing-chat" role="group" aria-label="Ejemplo interactivo de una reserva">
+  return <div className="landing-chat" data-reveal="after" role="group" aria-label="Ejemplo interactivo de una reserva">
     <div className="landing-chat-header">
       <span className="landing-chat-avatar" aria-hidden="true">✳</span>
       <div><strong>Ejemplo de conversación</strong><span>Tu negocio por WhatsApp</span></div>
@@ -56,7 +85,7 @@ function BookingExample() {
         {times.map(time => <button key={time} type="button" aria-pressed={selected === time} onClick={() => setSelected(time)}>{time}</button>)}
       </div>
       <div className="landing-chat-result" aria-live="polite">
-        {selected ? <p className="landing-message landing-message-business"><strong>¡Cita confirmada!</strong> Te esperamos mañana a las {selected}</p> :
+        {selected ? <p key={selected} className="landing-message landing-message-business"><strong>¡Cita confirmada!</strong> Te esperamos mañana a las {selected}</p> :
           <p className="landing-chat-hint">Elige una hora para ver la confirmación.</p>}
       </div>
     </div>
@@ -64,7 +93,8 @@ function BookingExample() {
 }
 
 export default function Landing({ privacyAvailable, demoNumber }: LandingProps) {
-  return <div className="landing">
+  const landing = useLandingReveals();
+  return <div className="landing" ref={landing}>
     <Head>
       <title>{pageTitle}</title>
       <meta name="description" content={description} />
@@ -121,7 +151,7 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
       </section>
 
       <div className="landing-audience">
-        <div className="landing-container landing-audience-inner">
+        <div className="landing-container landing-audience-inner" data-reveal="rise">
           <p>Para negocios que se organizan por horario</p>
           <ul aria-label="Tipos de negocios">
             <li>Consultorios</li><li>Salones y estudios</li><li>Restaurantes</li><li>Servicios profesionales</li>
@@ -130,7 +160,7 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
       </div>
 
       <section className="landing-container landing-flow" id="como-funciona" aria-labelledby="landing-flow-title">
-        <div>
+        <div data-reveal="rise">
           <p className="landing-section-label">Cómo funciona</p>
           <h2 id="landing-flow-title">Del mensaje a la cita confirmada.</h2>
           <ol className="landing-steps">
@@ -144,10 +174,10 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
 
       <section className="landing-features" id="funciones" aria-labelledby="landing-features-title">
         <div className="landing-container">
-          <p className="landing-section-label">Para tu equipo</p>
-          <h2 id="landing-features-title">Tus conversaciones y tu agenda, en el mismo lugar.</h2>
+          <p className="landing-section-label" data-reveal="rise">Para tu equipo</p>
+          <h2 id="landing-features-title" data-reveal="rise">Tus conversaciones y tu agenda, en el mismo lugar.</h2>
           <div className="landing-feature-grid">
-            {features.map(feature => <article key={feature.title}>
+            {features.map(feature => <article key={feature.title} data-reveal="rise">
               <span className="landing-feature-icon" aria-hidden="true">{feature.icon}</span>
               <h3>{feature.title}</h3><p>{feature.body}</p>
             </article>)}
@@ -156,8 +186,8 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
       </section>
 
       <section className="landing-container landing-pricing" id="precios" aria-labelledby="landing-pricing-title">
-        <h2 id="landing-pricing-title">Precios</h2>
-        <div className="landing-pricing-grid">
+        <h2 id="landing-pricing-title" data-reveal="rise">Precios</h2>
+        <div className="landing-pricing-grid" data-reveal="scale">
           <div className="landing-plan">
             <h3>Plan mensual</h3>
             <p className="landing-price"><strong>$1,299</strong> <span>MXN al mes</span></p>
@@ -182,8 +212,8 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
       </section>
 
       <section className="landing-container landing-faq" aria-labelledby="landing-faq-title">
-        <h2 id="landing-faq-title">Antes de la demo</h2>
-        <div className="landing-questions">
+        <h2 id="landing-faq-title" data-reveal="rise">Antes de la demo</h2>
+        <div className="landing-questions" data-reveal="after">
           {questions.map(question => <details key={question.title}>
             <summary>{question.title}</summary><p>{question.answer}</p>
           </details>)}
