@@ -86,6 +86,7 @@ export default function Landing({ privacyAvailable }: { privacyAvailable: boolea
         <nav className="landing-nav" aria-label="Sitio comercial">
           <a href="#como-funciona">Cómo funciona</a>
           <a href="#funciones">Funciones</a>
+          <a href="#precios">Precios</a>
         </nav>
         <Link className="landing-login" href={portalLoginPath}>Iniciar sesión <span aria-hidden="true">↗</span></Link>
       </div>
@@ -150,6 +151,32 @@ export default function Landing({ privacyAvailable }: { privacyAvailable: boolea
         </div>
       </section>
 
+      <section className="landing-container landing-pricing" id="precios" aria-labelledby="landing-pricing-title">
+        <h2 id="landing-pricing-title">Precios</h2>
+        <div className="landing-pricing-grid">
+          <div className="landing-plan">
+            <h3>Plan mensual</h3>
+            <p className="landing-price"><strong>$1,299</strong> <span>MXN al mes</span></p>
+            <p>Para un negocio con un número de WhatsApp.</p>
+            <ul>
+              <li>Configuración inicial incluida</li>
+              <li>Agenda y confirmación de citas por WhatsApp</li>
+              <li>Hasta 1,000 conversaciones con IA al mes</li>
+              <li>Bandeja compartida y atención manual para tu equipo</li>
+            </ul>
+          </div>
+
+          <div className="landing-launch">
+            <h3>Oferta de lanzamiento</h3>
+            <p className="landing-price"><strong>$999</strong> <span>MXN al mes</span></p>
+            <p>Durante los primeros dos meses, sin costo de configuración, para los primeros tres negocios.</p>
+            <p className="landing-launch-terms">A partir del tercer mes, la mensualidad es de $1,299 MXN.</p>
+            <DemoButton />
+          </div>
+        </div>
+        <p className="landing-pricing-note">Los cargos de Meta por mensajes de plantilla se cobran por separado cuando apliquen.</p>
+      </section>
+
       <section className="landing-container landing-faq" aria-labelledby="landing-faq-title">
         <h2 id="landing-faq-title">Antes de la demo</h2>
         <div className="landing-questions">
@@ -172,6 +199,7 @@ export default function Landing({ privacyAvailable }: { privacyAvailable: boolea
       <div className="landing-container landing-footer-inner">
         <div><SiteLogo className="landing-brand" /><p>Un servicio de {agencyName}.</p></div>
         <div className="landing-footer-links">
+          <a href="#precios">Precios</a>
           <Link href={portalLoginPath}>Acceso a clientes</Link>
           {privacyAvailable && <PrivacyLinks />}
         </div>

@@ -143,3 +143,5 @@ Para compartir la ubicación al confirmar una cita, el dueño guarda la direcci�
 ### Integraciones para una fase futura
 
 Después de validar WhatsApp con un negocio externo, retomar **Facebook Messenger** e **Instagram Direct**. Cada dueño podrá conectar su Página de Facebook o su cuenta profesional de Instagram desde el portal. La integración aprovechará la bandeja, la base de conocimiento, el asistente y la atención humana de cada negocio. Antes de ofrecerla a clientes, probar ambos canales con cuentas propias y tramitar los permisos de mensajería correspondientes en Meta.
+
+**Stripe Checkout y Billing** para suscripciones mensuales en MXN. Aplicar la promoción de $999 durante los primeros dos meses a los primeros tres negocios y cobrar $1,299 al mes a partir del tercero. Al confirmar el primer pago, crear el negocio y enviar al dueño la invitación para activar su acceso. Gestionar renovaciones, pagos fallidos, cancelaciones y reactivaciones conservando la agenda y el historial del negocio. Probar en modo de prueba y habilitar cobros reales después de validar la conexión de WhatsApp con un negocio externo.
