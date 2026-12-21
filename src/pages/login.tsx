@@ -92,7 +92,7 @@ function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
         {demoAccounts.map(account => <button key={account.email} className="secondary" type="button" disabled={busy}
           onClick={() => void login(account.email, account.password)}>{account.name}</button>)}
       </div></div>}
-      {privacyAvailable && <footer className="login-privacy"><PrivacyLinks /></footer>}
+      <footer className="login-privacy"><PrivacyLinks privacyAvailable={privacyAvailable} /></footer>
     </section>
   </main>;
 }

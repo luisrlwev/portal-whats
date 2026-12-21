@@ -229,7 +229,7 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
         <div className="landing-footer-links">
           <a href="#precios">Precios</a>
           <Link href={portalLoginPath}>Acceso a clientes</Link>
-          {privacyAvailable && <PrivacyLinks />}
+          <PrivacyLinks privacyAvailable={privacyAvailable} />
         </div>
       </div>
     </footer>
