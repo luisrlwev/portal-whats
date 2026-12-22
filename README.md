@@ -44,7 +44,9 @@ Para practicar en la demo local, usa `node --experimental-strip-types scripts/bo
 
 En **Negocios y usuarios**, puedes suspender una cuenta para cerrar sus sesiones y detener su acceso, o reactivarla para que vuelva a iniciar sesión. Si suspendes una invitación pendiente, genera otra después de reactivar la cuenta. **Borrar** elimina el acceso del usuario después de confirmarlo. La bandeja y la base de conocimiento siguen disponibles en el negocio.
 
-Desde la ficha de un negocio, el superadministrador puede usar **Suspender negocio** para cerrar las sesiones de todo su equipo, pausar la recepción y el envío de mensajes en el portal y detener la activación de invitaciones. El historial y la guía se conservan. **Reactivar negocio** restablece el acceso de las cuentas habilitadas. Cada persona vuelve a iniciar sesión con su contraseña habitual.
+Desde la ficha de un negocio, el superadministrador puede usar **Suspender negocio** para cerrar las sesiones de todo su equipo, pausar la recepción y el envío de mensajes en el portal y detener la activación de invitaciones. El historial y la guía se conservan durante la suspensión. **Reactivar negocio** restablece el acceso de las cuentas habilitadas. Cada persona vuelve a iniciar sesión con su contraseña habitual.
+
+En un negocio suspendido aparece **Eliminar negocio**. Al confirmar se borran de Citas por Whats sus cuentas, mensajes, citas, archivos y conexión guardada. La acción es irreversible y se limita a los datos del portal.
 
 El primer usuario de un negocio nuevo es su dueño. Las cuentas iniciales del piloto y las de negocios previamente registrados con un solo usuario reciben ese perfil. Si un negocio tiene varios usuarios existentes y requiere asignar a su dueño, el superadministrador puede hacerlo en **Negocios y usuarios**.
 

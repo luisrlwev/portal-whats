@@ -21,6 +21,7 @@ type BrandingRow = Omit<Branding, 'hasLogo'> & { hasLogo: boolean | number };
 
 const schema = `
     CREATE TABLE IF NOT EXISTS @portal_mode (mode TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS @deleted_seed_businesses (id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS @businesses (
       id TEXT PRIMARY KEY, waba_id TEXT NOT NULL, phone_id TEXT UNIQUE NOT NULL,
       name TEXT NOT NULL DEFAULT '', display_phone TEXT NOT NULL DEFAULT ''
@@ -159,6 +160,7 @@ export async function openStore(config: PortalConfig) {
         await run("INSERT INTO @portal_migrations VALUES ('admin-mfa-v1')");
       }
       for (const business of config.businesses) {
+        if (await get('SELECT 1 FROM @deleted_seed_businesses WHERE id = ?', business.id)) continue;
         const slot = business.id.toUpperCase();
         stage = `Inicialización del negocio ${slot}`;
         const placeholder = `pending:${business.id}`;
@@ -248,6 +250,30 @@ export async function openStore(config: PortalConfig) {
         return Boolean(row);
       });
     },
+    deleteBusiness(businessId: string) {
+      return transaction(async tx => {
+        if (!await tx.get('SELECT 1 FROM @businesses WHERE id = ?', businessId)) throw new AccountError(404, 'Negocio no encontrado.');
+        if (!await findBusinessSuspension(tx, businessId)) throw new AccountError(409, 'Suspende el negocio antes de eliminarlo.');
+
+        // Clear dependent rows first so both SQLite and PostgreSQL keep their foreign keys enforced.
+        const tables = [
+          'assistant_jobs', 'assistant_conversations', 'assistant_limits', 'assistant_settings', 'assistant_usage',
+          'agenda_appointments', 'agenda_offers', 'agenda_settings', 'agenda_closed_dates', 'agenda_digest_settings', 'agenda_digest_sends',
+          'messages', 'conversations', 'faq_files', 'knowledge', 'business_branding', 'business_onboarding',
+          'whatsapp_signup_attempts', 'whatsapp_connections', 'support_access', 'business_owners',
+          'sessions', 'users', 'retired_legacy_accounts', 'suspended_businesses',
+        ];
+        for (const table of tables) await tx.run(`DELETE FROM @${table} WHERE business_id = ?`, businessId);
+        await tx.run('DELETE FROM @invitations WHERE account_id IN (SELECT id FROM @accounts WHERE business_id = ?)', businessId);
+        await tx.run('DELETE FROM @account_sessions WHERE account_id IN (SELECT id FROM @accounts WHERE business_id = ?)', businessId);
+        await tx.run('DELETE FROM @accounts WHERE business_id = ?', businessId);
+        await tx.run('DELETE FROM @businesses WHERE id = ?', businessId);
+
+        if (config.businesses.some(business => business.id === businessId)) {
+          await tx.run('INSERT INTO @deleted_seed_businesses VALUES (?) ON CONFLICT (id) DO NOTHING', businessId);
+        }
+      });
+    },
     readKnowledge: (businessId: string, accountName: string) => readKnowledge(db, businessId, accountName),
     saveKnowledge(businessId: string, version: number, content: KnowledgeContent) {
       return transaction(async (tx): Promise<Knowledge | null> => {
@@ -281,6 +307,7 @@ export async function openStore(config: PortalConfig) {
     },
     seedDemo(businessId: string, content: KnowledgeContent, conversations: DemoThread[]) {
       return transaction(async tx => {
+        if (!await tx.get('SELECT 1 FROM @businesses WHERE id = ?', businessId)) return;
         if (await tx.get('SELECT 1 FROM @conversations WHERE business_id = ? LIMIT 1', businessId)) return;
         await tx.run('UPDATE @knowledge SET content = ? WHERE business_id = ? AND version = 1', JSON.stringify(content), businessId);
         for (const { contact, name, texts, pending, minutes = 10 } of conversations) {

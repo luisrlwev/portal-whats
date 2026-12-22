@@ -4,6 +4,7 @@ import { errorMessage } from '../client/api.ts';
 import { createDemoInbox, demoAnswer } from '../client/guided-demo.ts';
 import { AssistantPreviewChat } from '../components/AssistantPreviewChat.tsx';
 import { Inbox } from '../components/Inbox.tsx';
+import { SiteLogo } from '../components/SiteLogo.tsx';
 import { demoScenarios } from '../demo-scenarios.ts';
 import type { DemoScenario } from '../demo-scenarios.ts';
 import { portalLoginPath, siteName } from '../site.ts';
@@ -45,7 +46,7 @@ function DemoWorkspace({ scenario, onChoose, onReset }: {
 
   return <div className="portal guided-demo">
     <aside className="sidebar">
-      <div className="brand"><span className="brand-mark" aria-hidden="true">…</span> Portal WhatsApp</div>
+      <SiteLogo className="sidebar-logo" />
       <label className="demo-business">Negocio de ejemplo
         <select value={scenario.id} onChange={event => {
           const selected = demoScenarios.find(item => item.id === event.target.value);

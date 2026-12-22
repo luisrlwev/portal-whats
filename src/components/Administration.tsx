@@ -4,6 +4,7 @@ import { ApiError, errorMessage, request, wasAborted } from '../client/api.ts';
 import { knowledgeBusinessNameLimit } from '../types.ts';
 import type { AdminBusiness, AdminMember, AdminSession, Invitation, SupportAccess } from '../types.ts';
 import { AssistantUsage } from './AssistantUsage.tsx';
+import { SiteLogo } from './SiteLogo.tsx';
 import { WhatsAppConnectionStatus, whatsAppWarnings } from './WhatsAppConnectionStatus.tsx';
 
 interface Props { session: AdminSession; onEnd: (message: string) => void; onSupport: (access: SupportAccess) => void }
@@ -27,7 +28,7 @@ export function Administration({ session, onEnd, onSupport }: Props) {
 
   return <div className="portal">
     <aside className="sidebar">
-      <div className="brand"><span className="brand-mark" aria-hidden="true">…</span> Portal WhatsApp</div>
+      <SiteLogo className="sidebar-logo" />
       <div className="business"><strong>Superadministrador</strong></div>
       <nav aria-label="Administración">
         <button type="button" aria-current={page === 'businesses' ? 'page' : undefined} onClick={() => { clearError(); setPage('businesses'); }}>Negocios y usuarios</button>
@@ -119,6 +120,13 @@ export function TeamManagement({ onExpired, onSupport }: { onExpired: (message: 
     await saveChange('/business-access', { businessId: business.id, suspended }, suspended ? 'Negocio suspendido.' : 'Negocio reactivado.');
   }
 
+  async function deleteBusiness(business: AdminBusiness) {
+    if (busy || !business.suspended || !window.confirm(
+      `¿Eliminar definitivamente el negocio ${business.name}? Se borrarán sus accesos, conversaciones, citas y configuración en Citas por Whats. Esta acción es irreversible.`
+    )) return;
+    await saveChange('/business-delete', { businessId: business.id }, 'Negocio eliminado.');
+  }
+
   async function saveChange(path: string, input: Record<string, string | boolean>, message: string) {
     if (busy) return;
     setBusy(true);
@@ -201,6 +209,8 @@ export function TeamManagement({ onExpired, onSupport }: { onExpired: (message: 
                 <button className={`secondary${business.suspended ? '' : ' danger'}`} type="button" disabled={busy}
                   aria-label={`${business.suspended ? 'Reactivar' : 'Suspender'} negocio ${business.name}`}
                   onClick={() => void changeBusinessAccess(business)}>{business.suspended ? 'Reactivar negocio' : 'Suspender negocio'}</button>
+                {business.suspended && <button className="secondary danger" type="button" disabled={busy}
+                  aria-label={`Eliminar negocio ${business.name}`} onClick={() => void deleteBusiness(business)}>Eliminar negocio</button>}
                 <button className="secondary" type="button" disabled={busy} onClick={() => void openSupport(business.id)} aria-label={`Abrir soporte para ${business.name}`}>Abrir soporte</button>
               </div>}
             </div>

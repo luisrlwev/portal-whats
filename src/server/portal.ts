@@ -147,8 +147,9 @@ async function seedDemo(store: Awaited<ReturnType<typeof openStore>>, config: Po
   await store.seedDemo(demoClinic.id, { ...blankKnowledge(), businessName: demoClinic.name, services: 'Consultas de valoración con cita.' }, [
     { contact: '12025550175', name: 'Lucía Demo', texts: ['Hola, me interesa una consulta de valoración.'] },
   ]);
-  await store.run(`INSERT INTO @agenda_settings (business_id, settings) VALUES (?, ?) ON CONFLICT (business_id) DO NOTHING`,
-    demoClinic.id, JSON.stringify({ ...defaultAgenda, enabled: true }));
+  await store.run(`INSERT INTO @agenda_settings (business_id, settings)
+    SELECT id, ? FROM @businesses WHERE id = ? ON CONFLICT (business_id) DO NOTHING`,
+    JSON.stringify({ ...defaultAgenda, enabled: true }), demoClinic.id);
 }
 
 export async function createPortal(config: PortalConfig, { fetcher, defer }: { fetcher?: typeof fetch; defer?: (work: Promise<void>) => void } = {}) {
@@ -381,6 +382,12 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
             throw new HttpError(400, 'Revisa el negocio y el estado de acceso.');
           }
           await store.accounts.changeBusinessAccess(target, suspended);
+          return json(res, { ok: true });
+        }
+        if (isAdminRoute && actionPath === '/business-delete' && method === 'POST') {
+          const { businessId: target } = objectFields(parseJson(await rawBody(req, 4000)));
+          if (typeof target !== 'string' || !/^(?:[ab]|[a-f0-9-]{36})$/.test(target)) throw new HttpError(400, 'Selecciona un negocio.');
+          await store.deleteBusiness(target);
           return json(res, { ok: true });
         }
         if (method === 'POST' && (actionPath === '/member-access' || actionPath === '/member-edit' || (isAdminRoute && actionPath === '/member-owner'))) {

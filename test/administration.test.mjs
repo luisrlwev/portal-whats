@@ -373,4 +373,53 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
   const { cookie: recoveredAdmin } = await loginAdmin({ code: replacementFactor.generate() });
   assert.equal((await request('/session', { cookie: recoveredAdmin })).data.role, 'superadmin');
   assert.equal((await request('/session', { cookie: replacementOwner })).data.businessRole, 'owner');
+
+  const remove = (cookie, status) => request('/admin/business-delete', {
+    cookie, method: 'POST', body: { businessId: business.id }, status,
+  });
+  await remove(undefined, 401);
+  await remove(owner, 403);
+  await remove(recoveredAdmin, 409);
+  const { data: pendingInvite } = await request('/admin/invitations', {
+    cookie: recoveredAdmin, method: 'POST', body: { businessId: business.id, email: 'pendiente@example.com' }, status: 201,
+  });
+
+  const deletionStore = await openStore(runtimeConfig);
+  try {
+    const chat = await deletionStore.get('SELECT id FROM @conversations WHERE business_id = ?', business.id);
+    await deletionStore.run(`INSERT INTO @agenda_appointments
+      (business_id, id, conversation_id, request_id, starts_at, ends_at, time_zone) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    business.id, randomUUID(), chat.id, randomUUID(), Date.now() + 600_000, Date.now() + 2_400_000, 'America/Cancun');
+    const file = await deletionStore.faqFiles.stage(business.id, 'informacion.pdf', 'application/pdf', Buffer.from('%PDF-fixture'));
+    await deletionStore.run('UPDATE @faq_files SET expires_at = NULL WHERE id = ?', file.id);
+    await deletionStore.run(`INSERT INTO @whatsapp_connections (business_id, encrypted_token, connected_at, subscribed)
+      VALUES (?, ?, ?, 1)`, business.id, 'fixture-encrypted-connection', Date.now());
+    const { data: beforeDelete } = await startSupport(business.id, recoveredAdmin);
+
+    await access(true, recoveredAdmin);
+    await remove(replacementOwner, 403);
+    await access(false, recoveredAdmin);
+    await remove(recoveredAdmin, 409);
+    assert.ok(await deletionStore.faqFiles.shared(file.id, false));
+
+    await access(true, recoveredAdmin);
+    await remove(recoveredAdmin, 200);
+    await remove(recoveredAdmin, 404);
+    const { data: remaining } = await request('/admin/businesses', { cookie: recoveredAdmin });
+    assert.deepEqual(remaining.map(item => item.id).sort(), ['a', 'b']);
+    await request(`/admin/support/${beforeDelete.id}/knowledge`, { cookie: recoveredAdmin, status: 410 });
+    await request('/session', { cookie: owner, status: 401 });
+    await request('/invitations/accept', {
+      method: 'POST', body: { token: new URL(pendingInvite.url).hash.slice(1), password }, status: 404,
+    });
+    assert.equal(await deletionStore.faqFiles.shared(file.id, false), undefined);
+    for (const table of ['accounts', 'messages', 'conversations', 'agenda_appointments', 'whatsapp_connections', 'assistant_usage']) {
+      assert.equal(await deletionStore.get(`SELECT 1 FROM @${table} WHERE business_id = ?`, business.id), undefined, table);
+    }
+    assert.equal((await request('/knowledge', { cookie: `portal_whats_session=${legacyToken}` })).data.content.services, 'Guía a');
+    assert.equal((await request('/session', { cookie: replacementOwner })).data.businessRole, 'owner');
+    await request('/admin/businesses', {
+      cookie: recoveredAdmin, method: 'POST', body: { name: 'Nuevo consultorio', email: firstEmail }, status: 201,
+    });
+  } finally { await deletionStore.close(); }
 });

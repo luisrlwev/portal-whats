@@ -27,10 +27,6 @@ const quotaNotices: Partial<Record<AssistantQuotaStatus, string>> = {
   paused: 'La agencia pausó el cupo de IA de tu negocio. Las conversaciones quedan para atención manual.',
 };
 
-function Brand() {
-  return <a href="/" className="brand portal-brand-link"><span className="brand-mark" aria-hidden="true">…</span> {siteName}</a>;
-}
-
 function accentText(color: string) {
   const parts = [1, 3, 5].map(index => Number.parseInt(color.slice(index, index + 2), 16) / 255);
   const [r, g, b] = parts.map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
@@ -237,7 +233,7 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
 
   return <div className={`portal${branding?.color ? ' portal-custom' : ''}`} ref={portal}>
     <aside className="sidebar">
-      <Brand />
+      <SiteLogo className="sidebar-logo" />
       <div className="business">
         {branding?.hasLogo && <Image className="business-logo" src={`/api${scope}/branding/logo?v=${branding.version}`} alt="" width={144} height={64} unoptimized />}
         <strong>{session.name}</strong><span>{session.displayPhone || 'Número por configurar'}</span>

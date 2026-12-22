@@ -142,7 +142,6 @@
 .landing-footer-inner p { color: var(--landing-muted); font-size: .87rem; margin-top: .35rem; }
 .landing-footer-links { display: flex; align-items: baseline; flex-wrap: wrap; gap: .65rem 1.2rem; }
 .landing-footer-links .privacy-links { margin: 0; }
-.portal-brand-link { color: inherit; text-decoration: none; width: fit-content; }
 
 @media (prefers-reduced-motion: no-preference) {
   .landing {

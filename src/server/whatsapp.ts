@@ -229,7 +229,9 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
           if (change.field !== 'messages' && change.field !== 'smb_message_echoes') continue;
           const phoneId = objectFields(value.metadata).phone_number_id;
           if (!isMetaId(entry.id) || !isMetaId(phoneId)) continue;
-          const business = await store.whatsappConnections.findRoute(tx, entry.id, phoneId) ?? connections.get(`${entry.id}:${phoneId}`);
+          const linked = await store.whatsappConnections.findRoute(tx, entry.id, phoneId);
+          const configured = linked ? undefined : connections.get(`${entry.id}:${phoneId}`);
+          const business = linked ?? (configured && await tx.get<{ id: string }>('SELECT id FROM @businesses WHERE id = ?', configured.id));
           if (!business || await findBusinessSuspension(tx, business.id)) continue;
           const profiles = new Map<string, unknown>();
           for (const contact of entries(value.contacts)) {

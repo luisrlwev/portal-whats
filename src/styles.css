@@ -31,8 +31,6 @@ textarea { resize: vertical; }
 label { display: grid; gap: .45rem; font-weight: 600; }
 .error { color: #842d27; background: #fff0ed; border-radius: 8px; padding: .65rem .8rem; }
 .notice { margin-bottom: 1rem; }
-.brand { display: flex; align-items: center; gap: .7rem; font-size: 1.05rem; font-weight: 700; white-space: nowrap; }
-.brand-mark { display: grid; place-items: center; height: 2rem; width: 2rem; background: #cef0dc; color: #174934; border-radius: 50% 50% 50% 22%; line-height: 1; font-size: 1.3rem; padding-bottom: .35rem; }
 .login-shell { min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 440px); align-items: center; gap: clamp(2rem, 7vw, 7rem); max-width: 1180px; padding: clamp(1.4rem, 5vw, 5.8rem); margin: auto; }
 .login-logo { display: block; width: clamp(168px, 30vw, 224px); max-width: 100%; }
 .login-logo img { display: block; width: 100%; height: auto; }
@@ -48,13 +46,15 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .accounts { display: flex; flex-wrap: wrap; gap: .45rem; }
 .portal { min-height: 100dvh; display: grid; grid-template-columns: 225px minmax(0, 1fr); }
 .sidebar { padding: 1.65rem 1.15rem; background: #19392f; color: #f3faf6; display: flex; flex-direction: column; gap: 1.6rem; }
+.sidebar-logo { display: block; width: min(100%, 12rem); padding: .45rem .6rem; border-radius: 8px; background: white; }
+.sidebar-logo img { display: block; width: 100%; height: auto; }
 .business { display: grid; gap: .2rem; padding: .85rem; border: 1px solid #4d675b; border-radius: 11px; overflow-wrap: anywhere; }
 .business span, .sidebar-footer span { color: #cee1d8; }
 .sidebar nav { display: grid; gap: .35rem; }
 .sidebar button, .sidebar-link { color: inherit; text-align: left; background: transparent; }
 .sidebar-link { border-radius: 9px; padding: .58rem .85rem; font-weight: 600; text-decoration: none; }
 .sidebar button:hover, .sidebar button[aria-current], .sidebar-link:hover { background: #325849; }
-.sidebar button:focus-visible, .sidebar-link:focus-visible { outline-color: #cef0dc; }
+.sidebar-logo:focus-visible, .sidebar button:focus-visible, .sidebar-link:focus-visible { outline-color: #cef0dc; }
 .sidebar-footer { margin-top: auto; display: grid; gap: .45rem; overflow-wrap: anywhere; }
 .sidebar-footer button { justify-self: start; }
 .portal-custom {
@@ -323,6 +323,7 @@ dialog form { display: grid; gap: .85rem; }
 @media (max-width: 850px) {
   .portal { display: block; }
   .sidebar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .55rem 1rem; padding: .75rem 1rem; }
+  .sidebar-logo { grid-column: 1; grid-row: 1; align-self: center; }
   .sidebar nav { display: flex; flex-wrap: wrap; gap: .2rem; grid-row: 3; grid-column: 1 / -1; }
   .sidebar-footer { grid-column: 2; grid-row: 1; }
   .business { grid-column: 1 / -1; grid-row: 2; display: flex; gap: .35rem .65rem; flex-wrap: wrap; padding: .4rem .65rem; }
