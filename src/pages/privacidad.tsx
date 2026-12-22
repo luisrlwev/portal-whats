@@ -22,6 +22,12 @@ export default function PrivacyNotice({ details }: { details: PrivacyDetails }) 
       organizar y confirmar citas cuando la agenda está habilitada, operar el servicio y atender solicitudes de soporte.
       Si escribiste a un negocio por WhatsApp, también puedes consultar el aviso de ese negocio para saber cómo usa tu información.</p>
 
+    <h2>Solicitudes de demostración</h2>
+    <p>Usamos tu nombre y correo electrónico para identificar y responder tu solicitud, coordinar la demostración y dar seguimiento a esa solicitud.
+      El formulario también pide el nombre de tu negocio y te permite indicar un horario de contacto para preparar la demo.
+      Al pulsar «Continuar en WhatsApp», los datos que ingresaste se incluyen en un mensaje prellenado.
+      Recibimos tu solicitud en el WhatsApp de Hago Páginas Web cuando tú envías el mensaje.</p>
+
     <h2>Proveedores y funciones opcionales</h2>
     <p>Usamos Meta para integrar WhatsApp Business, Vercel para alojar el portal y Prisma Postgres para guardar datos.
       Si el negocio activa el resumen diario de citas, se envían por WhatsApp los horarios y los nombres disponibles de los contactos al número indicado por su dueño.
