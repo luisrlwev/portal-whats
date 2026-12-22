@@ -8,7 +8,7 @@ export const getStaticProps = getPrivacyDetails;
 
 export default function PrivacyNotice({ details }: { details: PrivacyDetails }) {
   return <PrivacyPage title="Aviso de privacidad">
-    <p>Portal Whats es un servicio de {details.responsibleName}, que opera bajo la marca Hago Páginas Web, con domicilio en {details.publicAddress}.
+    <p>Citas por Whats es un servicio de {details.responsibleName}, que opera bajo la marca Hago Páginas Web, con domicilio en {details.publicAddress}.
       Para asuntos de privacidad, escribe a <a className="text-link" href={`mailto:${details.contactEmail}`}>{details.contactEmail}</a>.</p>
 
     <h2>Datos que tratamos</h2>
