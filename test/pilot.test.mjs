@@ -48,6 +48,63 @@ test('el acceso admite el dominio comercial en producción y exige que coincida 
   assert.match(response.headers.get('set-cookie'), /HttpOnly; SameSite=Strict; Secure/);
 });
 
+test('el login limita los intentos por cuenta y recupera el acceso al vencer el plazo', async t => {
+  const settings = { ...loadConfig({ demo: true, env: {} }), demo: false, database: { kind: 'sqlite', path: ':memory:' } };
+  const portal = await createPortal(settings);
+  const server = createServer(portal.handle);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => { server.close(); await once(server, 'close'); await portal.close(); });
+
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const [first, second] = settings.businesses;
+  const url = 'http://127.0.0.1:' + server.address().port + '/api/';
+  const headers = { origin: settings.origin, 'content-type': 'application/json' };
+  const login = (email, password) => fetch(url + 'login', {
+    method: 'POST', headers, body: JSON.stringify({ email, password }),
+  });
+  const invalid = 'contraseña de prueba incorrecta';
+
+  for (let attempt = 0; attempt < 9; attempt++) {
+    const reply = await login(first.email, invalid);
+    assert.equal(reply.status, 401);
+    await reply.text();
+  }
+  const success = await login(first.email, first.password);
+  assert.equal(success.status, 200);
+  await success.text();
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const email = attempt % 2 ? first.email : first.email.toUpperCase();
+    const reply = await login(email, invalid);
+    assert.equal(reply.status, 401);
+    await reply.text();
+  }
+  const limited = await login(first.email, first.password);
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get('retry-after'), '300');
+  await limited.text();
+
+  const anotherAccount = await login(second.email, second.password);
+  assert.equal(anotherAccount.status, 200);
+  await anotherAccount.text();
+
+  now += 5 * 60_000;
+  const restored = await login(first.email, first.password);
+  assert.equal(restored.status, 200);
+  const cookie = restored.headers.get('set-cookie').split(';')[0];
+  await restored.text();
+  const session = await fetch(url + 'session', { headers: { cookie } });
+  assert.equal((await session.json()).email, first.email);
+  const logout = await fetch(url + 'logout', { method: 'POST', headers: { ...headers, cookie } });
+  assert.equal(logout.status, 200);
+  await logout.text();
+  const ended = await fetch(url + 'session', { headers: { cookie } });
+  assert.equal(ended.status, 401);
+  await ended.text();
+});
+
 test('dos negocios completan atención manual y mantienen separados la conexión, el historial y la guía', async t => {
   const origin = 'https://portal.example';
   const appSecret = 'test-only-secret';

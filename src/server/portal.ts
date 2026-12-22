@@ -7,7 +7,7 @@ import type { AssistantMessage } from '../types.ts';
 import { brandingLogoDimensions, brandingLogoUploadMaxBytes, hasLogoImageHeader } from '../branding-logo.ts';
 import { objectFields } from './types.ts';
 import type { PortalConfig } from './types.ts';
-import { AccountError, businessSuspendedMessage, normalizeEmail, sessionLength } from './accounts.ts';
+import { AccountError, businessSuspendedMessage, loginAccountAttemptKey, loginAttemptWindow, normalizeEmail, sessionLength } from './accounts.ts';
 import { openStore } from './store.ts';
 import { blankKnowledge, isGoogleMapsUrl } from './knowledge.ts';
 import { createWhatsApp, HttpError, matchesSecret, validSignature } from './whatsapp.ts';
@@ -28,6 +28,7 @@ import { agendaDigestInput } from './agenda-digest.ts';
 import { originalPortalOrigin, siteOrigin } from '../site.ts';
 
 const cookieName = 'portal_whats_session';
+const loginAccountAttemptLimit = 10;
 const maxWebhookBytes = 2 * 1024 * 1024;
 const maxLogoEncodedLength = Math.ceil(brandingLogoUploadMaxBytes / 3) * 4;
 const supportRoute = /^\/api\/admin\/support\/([a-f0-9-]{36})(\/close|\/knowledge|\/branding(?:\/logo)?|\/conversations(?:\/[a-f0-9-]{36}(?:\/work)?)?)$/;
@@ -174,11 +175,15 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
       await store.whatsappConnections.recordHealth(connection, health);
     }));
   }
-  async function rateLimit(req: IncomingMessage) {
+  function clientAddress(req: IncomingMessage) {
     const forwarded = process.env.VERCEL === '1' ? req.headers['x-vercel-forwarded-for'] : undefined;
     const candidate = typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '';
-    const key = isIP(candidate) ? candidate : req.socket.remoteAddress ?? '';
-    if (!await store.recordLoginAttempt(key)) {
+    return isIP(candidate) ? candidate : req.socket.remoteAddress ?? '';
+  }
+
+  async function rateLimit(res: ServerResponse, key: string, maxAttempts?: number) {
+    if (!await store.recordLoginAttempt(key, maxAttempts)) {
+      res.setHeader('retry-after', loginAttemptWindow / 1000);
       throw new HttpError(429, 'Demasiados intentos. Vuelve a intentarlo en unos minutos.');
     }
   }
@@ -309,13 +314,17 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
       }
       const token = req.headers.cookie?.match(new RegExp(`(?:^|;\\s*)${cookieName}=([0-9a-f]{64})(?:;|$)`))?.[1] ?? '';
       if (method === 'POST' && pathname === '/api/login') {
-        await rateLimit(req);
+        await rateLimit(res, clientAddress(req));
         const input = objectFields(parseJson(await rawBody(req, 4000)));
         const email = normalizeEmail(input.email);
+        if (email) await rateLimit(res, loginAccountAttemptKey(email), loginAccountAttemptLimit);
         const password = typeof input.password === 'string' ? input.password : '';
         const account = email && password.length <= 256 && await store.accounts.authenticate(email, password);
         if (!account) throw new HttpError(401, 'Correo o contraseña incorrectos.');
-        setCookie(res, await store.accounts.startSession(account, token), sessionLength / 1000);
+        const code = input.code === undefined ? undefined : typeof input.code === 'string' ? input.code : '';
+        const sessionToken = await store.accounts.startSession(account, token, code);
+        if (sessionToken === null) return json(res, { requiresSecondFactor: true });
+        setCookie(res, sessionToken, sessionLength / 1000);
         return json(res, { ok: true });
       }
       if (method === 'POST' && pathname === '/api/logout') {
@@ -324,7 +333,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         return json(res, { ok: true });
       }
       if (method === 'POST' && pathname === '/api/invitations/accept') {
-        await rateLimit(req);
+        await rateLimit(res, clientAddress(req));
         const input = objectFields(parseJson(await rawBody(req, 4000)));
         const { token: invitation, password } = input;
         if (typeof invitation !== 'string' || !/^[a-f0-9]{64}$/.test(invitation)) throw new HttpError(404, 'La invitación es inválida, ya se usó o venció.');

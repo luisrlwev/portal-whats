@@ -1,12 +1,15 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import type { AdminBusiness, AdminMember } from '../types.ts';
 import type { Database, Queries } from './database.ts';
+import { createAdminMfaSecret, verifyAdminMfaCode } from './admin-mfa.ts';
 
 export const sessionLength = 8 * 60 * 60 * 1000;
+export const loginAttemptWindow = 5 * 60_000;
 const invitationLength = 48 * 60 * 60 * 1000;
 const supportLength = 15 * 60 * 1000;
 export const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
 const randomToken = () => randomBytes(32).toString('hex');
+export const loginAccountAttemptKey = (email: string) => `login:account:${email}`;
 
 export function normalizeEmail(value: unknown) {
   const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -65,6 +68,10 @@ export const accountSchema = `
     token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES @accounts(id), expires_at BIGINT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS account_sessions_expiry ON @account_sessions(expires_at);
+  CREATE TABLE IF NOT EXISTS @admin_mfa (
+    account_id TEXT PRIMARY KEY REFERENCES @accounts(id) ON DELETE CASCADE,
+    secret_encrypted TEXT NOT NULL, last_counter BIGINT
+  );
   CREATE TABLE IF NOT EXISTS @invitations (
     token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL UNIQUE REFERENCES @accounts(id), expires_at BIGINT NOT NULL
   );
@@ -87,7 +94,7 @@ export const accountSchema = `
   );
 `;
 
-export function accountStore(db: Database, initialKnowledge: string) {
+export function accountStore(db: Database, initialKnowledge: string, adminMfaKey?: Buffer) {
   const dummyHash = passwordHash(randomToken());
   const findByEmail = (query: Queries, email: string) => query.get<Account & { suspended: boolean | number; business_suspended: boolean | number }>(`
     SELECT a.*, s.account_id IS NOT NULL AS suspended, b.business_id IS NOT NULL AS business_suspended FROM @accounts a
@@ -130,19 +137,50 @@ export function accountStore(db: Database, initialKnowledge: string) {
       if (account.business_suspended) throw new AccountError(403, businessSuspendedMessage);
       return account;
     },
-    async startSession(account: Account, previousToken: string) {
-      const token = randomToken();
-      const now = Date.now();
-      await db.transaction(async tx => {
+    configureAdminMfa(email: string, replace = false) {
+      return db.transaction(async tx => {
+        if (!adminMfaKey) throw new AccountError(503, 'Configura PORTAL_ADMIN_MFA_KEY para activar la verificación en dos pasos.');
+        const account = await findByEmail(tx, email);
+        if (account?.role !== 'superadmin' || !account.password_hash || account.suspended) {
+          throw new AccountError(404, 'Indica el correo de un superadministrador activo.');
+        }
+        const enrolled = await tx.get('SELECT 1 FROM @admin_mfa WHERE account_id = ?', account.id);
+        if (enrolled && !replace) throw new AccountError(409, 'Ya hay una clave configurada. Usa --replace si necesitas invalidarla.');
+        const { secret, storedSecret } = createAdminMfaSecret(adminMfaKey, account.id);
+        await tx.run(`INSERT INTO @admin_mfa (account_id, secret_encrypted) VALUES (?, ?)
+          ON CONFLICT (account_id) DO UPDATE SET secret_encrypted = excluded.secret_encrypted, last_counter = NULL`,
+        account.id, storedSecret);
+        await tx.run('DELETE FROM @account_sessions WHERE account_id = ?', account.id);
+        return secret;
+      });
+    },
+    startSession(account: Account, previousToken: string, code?: string) {
+      return db.transaction(async tx => {
         const stored = await findByEmail(tx, account.email);
         if (stored?.id !== account.id || stored.suspended || stored.password_hash !== account.password_hash) {
           throw new AccountError(401, 'Correo o contraseña incorrectos.');
         }
         if (stored.business_suspended) throw new AccountError(403, businessSuspendedMessage);
+        const now = Date.now();
+        const isAdmin = stored.role === 'superadmin';
+        if (isAdmin) {
+          const factor = await tx.get<{ secret_encrypted: string; last_counter: number | null }>(
+            'SELECT secret_encrypted, last_counter FROM @admin_mfa WHERE account_id = ?', stored.id);
+          if (!adminMfaKey || !factor) {
+            throw new AccountError(503, 'Activa la verificación en dos pasos del superadministrador para iniciar sesión.');
+          }
+          if (code === undefined) return null;
+          const counter = verifyAdminMfaCode(adminMfaKey, stored.id, factor.secret_encrypted, code, now, factor.last_counter);
+          if (counter === null) throw new AccountError(401, 'El código es incorrecto o ya se usó. Prueba con un código nuevo.');
+          await tx.run('UPDATE @admin_mfa SET last_counter = ? WHERE account_id = ?', counter, stored.id);
+        }
+        const token = randomToken();
         await tx.run('DELETE FROM @account_sessions WHERE expires_at <= ? OR token_hash = ?', now, tokenHash(previousToken));
-        await tx.run('INSERT INTO @account_sessions VALUES (?, ?, ?)', tokenHash(token), account.id, now + sessionLength);
+        await tx.run('INSERT INTO @account_sessions (token_hash, account_id, expires_at, admin_mfa_verified) VALUES (?, ?, ?, ?)',
+          tokenHash(token), stored.id, now + sessionLength, isAdmin ? 1 : 0);
+        await tx.run('DELETE FROM @login_attempts WHERE key_hash = ?', tokenHash(loginAccountAttemptKey(account.email)));
+        return token;
       });
-      return token;
     },
     session(token: string) {
       if (!token) return undefined;
@@ -152,7 +190,8 @@ export function accountStore(db: Database, initialKnowledge: string) {
           LEFT JOIN @business_owners o ON o.account_id = a.id
           LEFT JOIN @suspended_accounts suspended ON suspended.account_id = a.id
           LEFT JOIN @suspended_businesses b ON b.business_id = a.business_id
-          WHERE s.token_hash = ? AND s.expires_at > ? AND suspended.account_id IS NULL AND b.business_id IS NULL`, tokenHash(token), Date.now());
+          WHERE s.token_hash = ? AND s.expires_at > ? AND suspended.account_id IS NULL AND b.business_id IS NULL
+            AND (a.role <> 'superadmin' OR (? = 1 AND s.admin_mfa_verified = 1))`, tokenHash(token), Date.now(), adminMfaKey ? 1 : 0);
     },
     endSession(token: string) {
       return db.run('DELETE FROM @account_sessions WHERE token_hash = ?', tokenHash(token));

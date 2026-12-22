@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { PortalSetupError } from './startup-error.ts';
 import type { DatabaseConfig, MetaConfig, PortalConfig } from './types.ts';
 import { demoClinic } from '../agenda.ts';
+import { loadAdminMfaKey } from './admin-mfa.ts';
 
 const root = process.cwd();
 
@@ -11,8 +12,9 @@ export function loadConfig({ demo = false, env = process.env } = {}): PortalConf
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new PortalSetupError('PORT debe ser un puerto numérico válido.');
   const apiKey = env.OPENAI_API_KEY?.trim();
   const ai = apiKey ? { apiKey, model: env.OPENAI_MODEL?.trim() || 'gpt-6.1-terra' } : undefined;
+  const adminMfaKey = loadAdminMfaKey(env.PORTAL_ADMIN_MFA_KEY);
   if (demo && env.VERCEL !== '1') return {
-    demo, port, origin: `http://127.0.0.1:${port}`, ai,
+    demo, port, origin: `http://127.0.0.1:${port}`, ai, adminMfaKey,
     database: { kind: 'sqlite', path: join(tmpdir(), 'hpw-portal-whats-demo.sqlite') },
     businesses: [
       { id: 'a', name: 'Flor de Marea', email: 'flores@piloto.example', password: 'Flores-Piloto-2026!', displayPhone: '+1 202 555 0101', wabaId: '101', phoneId: '201' },
@@ -72,6 +74,6 @@ export function loadConfig({ demo = false, env = process.env } = {}): PortalConf
     meta = { graphVersion, appSecret, verifyToken, signup: { appId, configurationId, tokenKey } };
   }
   const cronSecret = env.CRON_SECRET;
-  return { demo: false, port, origin, database, businesses: [], meta, ai,
+  return { demo: false, port, origin, database, businesses: [], meta, ai, adminMfaKey,
     cronSecret: cronSecret && /^[\x21-\x7e]{16,512}$/.test(cronSecret) ? cronSecret : undefined };
 }

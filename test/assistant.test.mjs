@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm, rmdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { TOTP } from 'otpauth';
 import { createPortal } from '../src/server/portal.ts';
 import { openStore } from '../src/server/store.ts';
 import { admitAssistantConversation } from '../src/server/assistant-quota.ts';
@@ -30,13 +31,15 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
     displayPhone: `+1 555 000 000${index + 1}`, wabaId: `100${index}`, phoneId: `200${index}`, token: `meta-fixture-${id}` }));
   const database = process.env.PORTAL_AI_TEST_DATABASE_URL
     ? { kind: 'postgres', url: process.env.PORTAL_AI_TEST_DATABASE_URL } : { kind: 'sqlite', path: databasePath };
-  const config = { origin, database, businesses, demo: false, port: 8787,
+  const config = { origin, database, businesses, demo: false, port: 8787, adminMfaKey: randomBytes(32),
     meta: { graphVersion: 'v27.0', appSecret, verifyToken: 'verificacion-de-prueba' },
     ai: { apiKey: 'openai-fixture', model: 'gpt-6.1-terra' } };
   const setup = await openStore(config);
+  let authenticator;
   try {
     const invite = await setup.accounts.bootstrapAdmin('admin@example.com');
     assert.equal(await setup.accounts.activate(invite.token, password), true);
+    authenticator = new TOTP({ secret: await setup.accounts.configureAdminMfa('admin@example.com') });
   } finally { await setup.close(); }
   const modelInputs = [];
   const sent = [];
@@ -136,7 +139,7 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   const [a, b] = businesses;
   const cookieA = await login(a.email);
   const cookieB = await login(b.email);
-  const admin = await login('admin@example.com');
+  const { cookie: admin } = await post('/login', null, { email: 'admin@example.com', password, code: authenticator.generate() });
   const replies = { a: 'Abrimos de 9 a 5.', b: 'Abrimos de 10 a 6.' };
   for (const [business, cookie] of [[a, cookieA], [b, cookieB]]) {
     const { data: guide } = await request('/knowledge', { cookie });

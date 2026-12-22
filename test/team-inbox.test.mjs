@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm, rmdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { TOTP } from 'otpauth';
 import { loadConfig } from '../src/server/config.ts';
 import { createPortal } from '../src/server/portal.ts';
 import { blankKnowledge, openStore } from '../src/server/store.ts';
 
 test('la bandeja busca por negocio y comparte el seguimiento con permisos de equipo', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'portal-team-inbox-'));
-  const config = loadConfig({ demo: true, env: {} });
+  const config = loadConfig({ demo: true, env: { PORTAL_ADMIN_MFA_KEY: randomBytes(32).toString('base64') } });
   config.database = process.env.PORTAL_TEAM_TEST_DATABASE_URL
     ? { kind: 'postgres', url: process.env.PORTAL_TEAM_TEST_DATABASE_URL }
     : { kind: 'sqlite', path: join(directory, 'portal.sqlite') };
@@ -32,6 +34,7 @@ test('la bandeja busca por negocio y comparte el seguimiento con permisos de equ
   const otherTenant = await store.accounts.inviteMember('b', 'equipo-b@example.com');
   const admin = await store.accounts.bootstrapAdmin('admin@example.com');
   for (const account of [helper, another, otherTenant, admin]) assert.equal(await store.accounts.activate(account.token, password), true);
+  const authenticator = new TOTP({ secret: await store.accounts.configureAdminMfa('admin@example.com') });
   await store.seedDemo('a', blankKnowledge(), [
     { contact: '12025550101', name: 'José Niño', texts: ['Cotización 20% especial', 'Gracias por escribir', 'Seguimos al pendiente.'], pending: true },
     { contact: '12025550102', name: 'Contacto adicional', texts: ['Otro mensaje'], pending: true },
@@ -61,7 +64,7 @@ test('la bandeja busca por negocio y comparte el seguimiento con permisos de equ
   const collaborator = await login('equipo-a@example.com');
   const forbiddenCollaborator = await login('otra-persona@example.com');
   const outsider = await login('equipo-b@example.com');
-  const superadmin = await login('admin@example.com');
+  const { cookie: superadmin } = await request('/login', { method: 'POST', body: { email: 'admin@example.com', password, code: authenticator.generate() } });
   const list = async (params = {}, cookie = owner) => (await request(`/conversations?${new URLSearchParams(params)}`, { cookie })).data.conversations;
 
   const [found] = await list({ q: 'jose NINO' });

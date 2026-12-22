@@ -49,14 +49,21 @@ function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [interactive, setInteractive] = useState(false);
+  const [requiresSecondFactor, setRequiresSecondFactor] = useState(false);
+  const codeInput = useRef<HTMLInputElement>(null);
   useEffect(() => { setInteractive(true); }, []);
+  useEffect(() => { if (requiresSecondFactor && !busy) codeInput.current?.focus(); }, [requiresSecondFactor, busy]);
 
-  async function login(email: string, password: string) {
+  async function login(email: string, password: string, code?: string) {
     onAttempt();
     setError('');
     setBusy(true);
     try {
-      await request('/login', 'POST', { email, password });
+      const result = await request<{ requiresSecondFactor?: true }>('/login', 'POST', { email, password, code });
+      if (result.requiresSecondFactor) {
+        setRequiresSecondFactor(true);
+        return;
+      }
       onLogin(await request<PortalSession>('/session'));
     } catch (failure) {
       setError(errorMessage(failure));
@@ -68,7 +75,8 @@ function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    void login(String(fields.get('email') ?? ''), String(fields.get('password') ?? ''));
+    const code = fields.get('code');
+    void login(String(fields.get('email') ?? ''), String(fields.get('password') ?? ''), typeof code === 'string' ? code : undefined);
   }
 
   return <main className="login-shell">
@@ -80,9 +88,19 @@ function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
     <section className="login-card">
       <h2>Iniciar sesión</h2>
       <form method="post" action="/api/login" onSubmit={submit}>
-        <label>Correo electrónico<input name="email" type="email" autoComplete="username" maxLength={254} required /></label>
-        <label>Contraseña<input name="password" type="password" autoComplete="current-password" maxLength={256} required /></label>
-        <button className="primary" disabled={!interactive || busy}>Entrar</button>
+        <label>Correo electrónico<input name="email" type="email" autoComplete="username" maxLength={254} readOnly={requiresSecondFactor || busy} required /></label>
+        <label>Contraseña<input name="password" type="password" autoComplete="current-password" maxLength={256} readOnly={requiresSecondFactor || busy} required /></label>
+        {requiresSecondFactor && <>
+          <label>Código de la app autenticadora
+            <input ref={codeInput} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} readOnly={busy} required />
+          </label>
+          <p>Introduce el código de seis dígitos de tu cuenta de superadministrador.</p>
+        </>}
+        <button className="primary" disabled={!interactive || busy}>{requiresSecondFactor ? 'Verificar e iniciar sesión' : 'Entrar'}</button>
+        {requiresSecondFactor && <button type="reset" className="secondary" disabled={busy} onClick={() => {
+          setRequiresSecondFactor(false);
+          setError('');
+        }}>Volver al inicio de sesión</button>}
         {(error || notice) && <p className="error" role="alert">{error || notice}</p>}
       </form>
       <div className="login-demo-link">

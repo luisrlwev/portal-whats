@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { openDatabase } from './database.ts';
-import { AccountError, accountSchema, accountStore, businessSuspendedMessage, findBusinessSuspension, passwordHash, requireOwner, tokenHash, verifyPassword } from './accounts.ts';
+import { AccountError, accountSchema, accountStore, businessSuspendedMessage, findBusinessSuspension, loginAttemptWindow, passwordHash, requireOwner, tokenHash, verifyPassword } from './accounts.ts';
 import { PortalSetupError, startupDiagnostic } from './startup-error.ts';
 import type { Branding, Knowledge, KnowledgeContent } from '../types.ts';
 import type { PortalConfig } from './types.ts';
@@ -154,6 +154,10 @@ export async function openStore(config: PortalConfig) {
           SELECT token_hash,'legacy:' || business_id,expires_at FROM @sessions WHERE expires_at > ? ON CONFLICT (token_hash) DO NOTHING`, Date.now());
         await run("INSERT INTO @portal_migrations VALUES ('accounts-v1')");
       }
+      if (!await get("SELECT id FROM @portal_migrations WHERE id = 'admin-mfa-v1'")) {
+        await exec('ALTER TABLE @account_sessions ADD COLUMN admin_mfa_verified INTEGER NOT NULL DEFAULT 0 CHECK (admin_mfa_verified IN (0, 1))');
+        await run("INSERT INTO @portal_migrations VALUES ('admin-mfa-v1')");
+      }
       for (const business of config.businesses) {
         const slot = business.id.toUpperCase();
         stage = `Inicialización del negocio ${slot}`;
@@ -198,7 +202,7 @@ export async function openStore(config: PortalConfig) {
   const { get, transaction } = db;
   return {
     ...db,
-    accounts: accountStore(db, JSON.stringify(blankKnowledge())),
+    accounts: accountStore(db, JSON.stringify(blankKnowledge()), config.adminMfaKey),
     whatsappConnections: whatsappConnections(db),
     assistantJobs: assistantJobs(db),
     assistantUsage: assistantUsage(db),
@@ -233,14 +237,15 @@ export async function openStore(config: PortalConfig) {
         return { color: input.color, hasLogo: Boolean(input.logo === undefined ? current?.hasLogo : input.logo), version };
       });
     },
-    async recordLoginAttempt(key: string) {
+    async recordLoginAttempt(key: string, maxAttempts = 30) {
       const now = Date.now();
       const hash = tokenHash(key);
       return transaction(async tx => {
         await tx.run('DELETE FROM @login_attempts WHERE expires_at <= ?', now);
         const row = await tx.get<{ attempts: number }>(`INSERT INTO @login_attempts AS rate VALUES (?, 1, ?)
-          ON CONFLICT (key_hash) DO UPDATE SET attempts = rate.attempts + 1 RETURNING attempts`, hash, now + 5 * 60_000);
-        return (row?.attempts ?? 31) <= 30;
+          ON CONFLICT (key_hash) DO UPDATE SET attempts = rate.attempts + 1
+          WHERE rate.attempts < ? RETURNING attempts`, hash, now + loginAttemptWindow, maxAttempts);
+        return Boolean(row);
       });
     },
     readKnowledge: (businessId: string, accountName: string) => readKnowledge(db, businessId, accountName),

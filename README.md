@@ -38,7 +38,7 @@ Desde `C:\xampp\htdocs\portal-whats`, ejecuta `npm.cmd ci` y luego `npm.cmd run 
    ```
 
 3. Abre el enlace que aparece en tu terminal y elige tu contraseña. Es privado, vence en 48 horas y solo se puede usar una vez. Si vence antes de activarlo, puedes repetir el comando con el mismo correo para emitir otro. Después de activarlo, el comando rechaza nuevas altas de superadministrador.
-4. Inicia sesión con ese correo. En **Negocios y usuarios**, da de alta un negocio con el correo de su primer usuario, o invita a otro usuario a un negocio existente. Copia el enlace generado y compártelo directamente con esa persona. El portal no envía correo. Cada usuario activo entra únicamente al negocio asignado.
+4. [Configura la verificación en dos pasos](#verificación-en-dos-pasos-del-superadministrador) e inicia sesión con ese correo. En **Negocios y usuarios**, da de alta un negocio con el correo de su primer usuario, o invita a otro usuario a un negocio existente. Copia el enlace generado y compártelo directamente con esa persona. El portal no envía correo. Cada usuario activo entra únicamente al negocio asignado.
 
 Para practicar en la demo local, usa `node --experimental-strip-types scripts/bootstrap-admin.mjs admin@demo.example --demo` con la demo en ejecución.
 
@@ -63,6 +63,24 @@ node --experimental-strip-types --env-file='C:\portal-private\portal-whats-admin
 En una sola transacción, el comando cambia el correo de la cuenta del negocio y genera la invitación de superadministrador para el correo anterior. El negocio conserva su contraseña, bandeja y base de conocimiento. Si necesitas renovar la invitación, ejecuta el comando sin `--move-business-account-to`. En PostgreSQL el acceso de una cuenta ya registrada se toma de la base de datos.
 
 Puedes ejecutar la prueba contra PostgreSQL definiendo `PORTAL_TEST_DATABASE_URL` con una base de pruebas vacía y ejecutando `npm.cmd test`. La prueba crea sus dos cuentas de ejemplo, verifica la persistencia después de reiniciar el servidor y escribe datos de prueba en esa base.
+
+## Verificación en dos pasos del superadministrador
+
+El superadministrador usa su contraseña y un código de seis dígitos de una app autenticadora. Se puede usar cualquier app compatible con TOTP. Los propietarios y colaboradores siguen entrando con su contraseña.
+
+1. Genera la clave de cifrado en una terminal privada con `node -p "require('node:crypto').randomBytes(32).toString('base64')"`. Guarda el mismo valor como `PORTAL_ADMIN_MFA_KEY` en las variables sensibles de **Production** en Vercel y en tu archivo privado de mantenimiento. Este archivo también contiene el origen y la conexión de PostgreSQL.
+2. Con la cuenta de superadministrador activa, ejecuta el siguiente comando. En una instalación existente, puedes preparar el autenticador antes del despliegue con este comando.
+
+   ```powershell
+   node --experimental-strip-types --env-file='C:\portal-private\portal-whats-admin.env' scripts/configure-admin-mfa.mjs admin@ejemplo.com
+   ```
+
+3. En el autenticador, agrega una cuenta llamada **Citas por Whats**, selecciona la opción basada en tiempo e introduce la clave que aparece en la terminal. El código usa seis dígitos, un periodo de 30 segundos y SHA-1. Conserva la clave en un lugar privado.
+4. Después de desplegar con esa variable, entra en `/login` con tu contraseña y el código del autenticador. Las sesiones administrativas anteriores se cierran al configurar la clave y los códigos aceptados solo se pueden usar una vez.
+
+Si pierdes el autenticador, repite el comando con `--replace` desde el equipo de mantenimiento. Se invalida la clave anterior y se cierran las sesiones administrativas activas. Si pierdes o cambias `PORTAL_ADMIN_MFA_KEY`, guarda primero el valor nuevo en ambos entornos y vuelve a configurar el autenticador con `--replace`.
+
+Para practicar localmente, configura otra clave con `PORTAL_ADMIN_MFA_KEY` en la terminal de la demo y ejecuta `node --experimental-strip-types scripts/configure-admin-mfa.mjs admin@demo.example --demo` desde una terminal con la misma variable.
 
 ## Probar y activar la IA
 

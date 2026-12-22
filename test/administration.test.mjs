@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, rmdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { TOTP } from 'otpauth';
 import sharp from 'sharp';
-import { passwordHash, tokenHash } from '../src/server/accounts.ts';
+import { loginAttemptWindow, passwordHash, tokenHash } from '../src/server/accounts.ts';
 import { loadConfig } from '../src/server/config.ts';
 import { openDatabase } from '../src/server/database.ts';
 import { createPortal } from '../src/server/portal.ts';
@@ -19,7 +20,7 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
   const path = join(folder, 'portal.sqlite');
   const database = process.env.PORTAL_ADMIN_TEST_DATABASE_URL ? { kind: 'postgres', url: process.env.PORTAL_ADMIN_TEST_DATABASE_URL } : { kind: 'sqlite', path };
   const origin = 'https://portal.example';
-  const config = { origin, port: 8787, demo: false, database, businesses: [
+  const config = { origin, port: 8787, demo: false, database, adminMfaKey: randomBytes(32), businesses: [
     { id: 'a', name: 'Negocio original A', email: 'a@example.com', password: 'fixture-original-A', displayPhone: '+1 202 555 0101', wabaId: '', phoneId: '' },
     { id: 'b', name: 'Negocio original B', email: 'b@example.com', password: 'fixture-original-B', displayPhone: '+1 202 555 0102', wabaId: '', phoneId: '' },
   ] };
@@ -67,7 +68,7 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
   }
   finally { await setup.close(); }
   const runtimeConfig = loadConfig({ env: {
-    PORTAL_ORIGIN: origin,
+    PORTAL_ORIGIN: origin, PORTAL_ADMIN_MFA_KEY: config.adminMfaKey.toString('base64'),
     ...(database.kind === 'postgres' ? { DATABASE_URL: database.url } : { PORTAL_DB_PATH: database.path }),
   } });
   portal = await createPortal({ ...runtimeConfig, ai: { apiKey: 'fixture', model: 'gpt-6.1-terra' } }, { async fetcher(url) {
@@ -109,7 +110,38 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
   const password = 'fixture-administracion-segura';
   await request('/invitations/accept', { method: 'POST', body: { token: adminInvite.token, password } });
   await request('/invitations/accept', { method: 'POST', body: { token: adminInvite.token, password }, status: 404 });
-  const { cookie: admin } = await request('/login', { method: 'POST', body: { email: adminEmail, password } });
+  const credential = { email: adminEmail, password };
+  const loginAdmin = (body, status = 200) => request('/login', { method: 'POST', body: { ...credential, ...body }, status });
+  assert.equal((await loginAdmin({}, 503)).cookie, undefined);
+
+  const adminSetup = await openStore(runtimeConfig);
+  let authenticator;
+  try {
+    const oldAdminToken = 'b'.repeat(64);
+    await adminSetup.run('INSERT INTO @account_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)',
+      tokenHash(oldAdminToken), adminInvite.accountId, Date.now() + 600_000);
+    await request('/admin/businesses', { cookie: `portal_whats_session=${oldAdminToken}`, status: 401 });
+    const secret = await adminSetup.accounts.configureAdminMfa(adminEmail);
+    authenticator = new TOTP({ secret });
+    const row = await adminSetup.get('SELECT secret_encrypted FROM @admin_mfa WHERE account_id = ?', adminInvite.accountId);
+    assert.ok(row.secret_encrypted);
+    assert.equal(row.secret_encrypted.includes(secret), false);
+    await assert.rejects(adminSetup.accounts.configureAdminMfa(adminEmail), /Ya hay una clave configurada/);
+  } finally { await adminSetup.close(); }
+
+  const challenge = await loginAdmin({});
+  assert.deepEqual(challenge.data, { requiresSecondFactor: true });
+  assert.equal(challenge.cookie, undefined);
+  await request('/admin/businesses', { status: 401 });
+  const timestamp = Date.now();
+  const clock = t.mock.method(Date, 'now', () => timestamp);
+  const acceptedCodes = [-30_000, 0, 30_000].map(offset => authenticator.generate({ timestamp: timestamp + offset }));
+  const wrongCode = ['000000', '000001', '000002', '000003'].find(candidate => !acceptedCodes.includes(candidate));
+  assert.equal((await loginAdmin({ code: wrongCode }, 401)).cookie, undefined);
+  const code = authenticator.generate();
+  const { cookie: admin } = await loginAdmin({ code });
+  assert.ok(admin);
+  assert.equal((await loginAdmin({ code }, 401)).cookie, undefined);
   assert.equal((await request('/session', { cookie: admin })).data.role, 'superadmin');
   await request('/knowledge', { cookie: admin, status: 403 });
 
@@ -228,7 +260,9 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
   await request(`${supportPath}/knowledge`, { cookie: admin, method: 'PUT', body: guide, status: 405 });
   await request(`${supportPath}/conversations/${conversation.id}/messages`, { cookie: admin, method: 'POST', body: { body: 'Prueba' }, status: 404 });
   await request(`${supportPath}/knowledge`, { cookie: teammate, status: 403 });
-  const { cookie: otherAdminSession } = await request('/login', { method: 'POST', body: { email: adminEmail, password } });
+  // Move to a fresh login rate window after the additional verification attempts.
+  clock.mock.mockImplementation(() => timestamp + loginAttemptWindow);
+  const { cookie: otherAdminSession } = await loginAdmin({ code: authenticator.generate() });
   await request(`${supportPath}/knowledge`, { cookie: otherAdminSession, status: 410 });
   const { data: supportA } = await startSupport('a');
   await request(`/admin/support/${supportA.id}/conversations/${conversation.id}`, { cookie: admin, status: 404 });
@@ -328,5 +362,15 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
   await request('/admin/member-owner', { cookie: admin, method: 'POST', body: { accountId: candidateId } });
   await request('/invitations/accept', { method: 'POST', body: { token: new URL(candidateEdit.invitation.url).hash.slice(1), password } });
   const { cookie: replacementOwner } = await request('/login', { method: 'POST', body: { email: 'dueno-nuevo@example.com', password } });
+  assert.equal((await request('/session', { cookie: replacementOwner })).data.businessRole, 'owner');
+
+  const recovery = await openStore(runtimeConfig);
+  let replacementFactor;
+  try {
+    replacementFactor = new TOTP({ secret: await recovery.accounts.configureAdminMfa(adminEmail, true) });
+  } finally { await recovery.close(); }
+  for (const cookie of [admin, otherAdminSession]) await request('/admin/businesses', { cookie, status: 401 });
+  const { cookie: recoveredAdmin } = await loginAdmin({ code: replacementFactor.generate() });
+  assert.equal((await request('/session', { cookie: recoveredAdmin })).data.role, 'superadmin');
   assert.equal((await request('/session', { cookie: replacementOwner })).data.businessRole, 'owner');
 });

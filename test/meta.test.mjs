@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { TOTP } from 'otpauth';
 import { decryptToken } from '../src/server/meta.ts';
 import { createPortal } from '../src/server/portal.ts';
 import { openStore } from '../src/server/store.ts';
@@ -19,7 +20,7 @@ test('Embedded Signup vincula y reconecta números aislados, conserva el histori
     signup: { appId: '123', configurationId: '456', tokenKey: randomBytes(32) } };
   const database = process.env.PORTAL_META_TEST_DATABASE_URL
     ? { kind: 'postgres', url: process.env.PORTAL_META_TEST_DATABASE_URL } : { kind: 'sqlite', path };
-  const config = { origin, database, meta, port: 8787, businesses: [], demo: false };
+  const config = { origin, database, meta, port: 8787, businesses: [], demo: false, adminMfaKey: randomBytes(32) };
   const accounts = [{ email: 'duena-a@example.com', phoneId: '201', wabaId: '101', auth: 'business-token-a', number: '+52 5511111111' },
     { email: 'dueno-b@example.com', phoneId: '202', wabaId: '102', auth: 'business-token-b', number: '+52 5522222222' }];
   const store = await openStore(config);
@@ -40,6 +41,7 @@ test('Embedded Signup vincula y reconecta números aislados, conserva el histori
   assert.equal(await store.accounts.activate(helperInvite.token, password), true);
   const adminInvite = await store.accounts.bootstrapAdmin('admin@example.com');
   assert.equal(await store.accounts.activate(adminInvite.token, password), true);
+  const authenticator = new TOTP({ secret: await store.accounts.configureAdminMfa('admin@example.com') });
 
   let canSubscribe = false;
   let exchangeCount = 0;
@@ -103,7 +105,7 @@ test('Embedded Signup vincula y reconecta números aislados, conserva el histori
   const ownerA = await login(accounts[0].email);
   const ownerB = await login(accounts[1].email);
   const helper = await login('equipo@example.com');
-  const admin = await login('admin@example.com');
+  const { cookie: admin } = await request('/login', { body: { email: 'admin@example.com', password, code: authenticator.generate() } });
   const settings = '/whatsapp/connection';
   const start = async (cookie, reconnect = false) => (await request(`${settings}/start`, { cookie, body: { reconnect } })).data.attempt;
   const finish = (cookie, attempt, { wabaId, phoneId }, code, status = 200) => request(`${settings}/finish`, { cookie, body: { attempt, wabaId, phoneId, code }, status });
