@@ -28,6 +28,9 @@ export default function PrivacyNotice({ details }: { details: PrivacyDetails }) 
       Al pulsar «Continuar en WhatsApp», los datos que ingresaste se incluyen en un mensaje prellenado.
       Recibimos tu solicitud en el WhatsApp de Hago Páginas Web cuando tú envías el mensaje.</p>
 
+    <h2>Medición del sitio público</h2>
+    <p>Usamos Google Analytics mediante Google Tag Manager para medir visitas y entender cómo se usan la portada, la guía de citas y la demo. Google Analytics puede utilizar cookies para esa medición.</p>
+
     <h2>Proveedores y funciones opcionales</h2>
     <p>Usamos Meta para integrar WhatsApp Business, Vercel para alojar el portal y Prisma Postgres para guardar datos.
       Si el negocio activa el resumen diario de citas, se envían por WhatsApp los horarios y los nombres disponibles de los contactos al número indicado por su dueño.

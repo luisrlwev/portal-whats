@@ -126,7 +126,7 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
           <a href="#funciones">Funciones</a>
           <a href="#precios">Precios</a>
         </nav>
-        <Link className="landing-login" href={portalLoginPath}>Iniciar sesión <span aria-hidden="true">↗</span></Link>
+        <a className="landing-login" href={portalLoginPath}>Iniciar sesión <span aria-hidden="true">↗</span></a>
       </div>
     </header>
 
@@ -242,7 +242,7 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
         <div><SiteLogo className="landing-brand" /><p>Un servicio de {agencyName}.</p><a className="landing-contact" href={`mailto:${agencyEmail}`}>{agencyEmail}</a></div>
         <div className="landing-footer-links">
           <a href="#precios">Precios</a>
-          <Link href={portalLoginPath}>Acceso a clientes</Link>
+          <a href={portalLoginPath}>Acceso a clientes</a>
           <PrivacyLinks privacyAvailable={privacyAvailable} />
         </div>
       </div>

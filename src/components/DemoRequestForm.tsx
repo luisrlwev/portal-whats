@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import Link from 'next/link';
 import { demoWhatsAppLink } from '../demo-request.ts';
 import { privacyNoticePath } from '../privacy.ts';
 import { agencyEmail } from '../site.ts';
@@ -47,7 +46,7 @@ export function DemoRequestForm({ number, privacyAvailable }: { number: string |
         <input name="availability" maxLength={120} placeholder="Ej. Por la mañana" />
       </label>
       <p id="landing-demo-help">Al continuar, se abrirá WhatsApp con tu solicitud lista para enviar. Usamos tus datos para responderte y coordinar la demo.
-        {privacyAvailable && <> <Link href={privacyNoticePath}>Aviso de privacidad</Link>.</>}
+        {privacyAvailable && <> <a href={privacyNoticePath}>Aviso de privacidad</a>.</>}
       </p>
       <button className="landing-button" type="submit" disabled={!ready}>Continuar en WhatsApp <span aria-hidden="true">↗</span></button>
       {error && <p className="error" role="alert">{error}</p>}
