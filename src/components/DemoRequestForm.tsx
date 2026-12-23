@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import Link from 'next/link';
 import { demoWhatsAppLink } from '../demo-request.ts';
+import { privacyNoticePath } from '../privacy.ts';
 import { agencyEmail } from '../site.ts';
 
-export function DemoRequestForm({ number }: { number: string | null }) {
+export function DemoRequestForm({ number, privacyAvailable }: { number: string | null; privacyAvailable: boolean }) {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => { setReady(true); }, []);
@@ -28,7 +30,7 @@ export function DemoRequestForm({ number }: { number: string | null }) {
   return <section id="solicitar-demo" className="landing-container landing-final" aria-labelledby="landing-final-title">
     <div className="landing-final-copy" data-reveal="rise">
       <h2 id="landing-final-title">Solicita una demo</h2>
-      <p>Cuéntanos de tu negocio para mostrarte cómo podrías atender y confirmar citas por WhatsApp.</p>
+      <p>Cuéntanos cómo recibes tus citas. Te mostramos un ejemplo para tu negocio y revisamos si puedes conectar el número que ya usas.</p>
     </div>
     {number ? <form className="landing-demo-form" data-reveal="after" aria-labelledby="landing-final-title" aria-describedby="landing-demo-help"
       method="post" onSubmit={submit} onInput={() => setError('')}>
@@ -44,7 +46,9 @@ export function DemoRequestForm({ number }: { number: string | null }) {
       <label>Horario que te conviene (opcional)
         <input name="availability" maxLength={120} placeholder="Ej. Por la mañana" />
       </label>
-      <p id="landing-demo-help">El mensaje quedará listo en WhatsApp. Toca Enviar para iniciar el chat con nuestro asistente.</p>
+      <p id="landing-demo-help">Al continuar, se abrirá WhatsApp con tu solicitud lista para enviar. Usamos tus datos para responderte y coordinar la demo.
+        {privacyAvailable && <> <Link href={privacyNoticePath}>Aviso de privacidad</Link>.</>}
+      </p>
       <button className="landing-button" type="submit" disabled={!ready}>Continuar en WhatsApp <span aria-hidden="true">↗</span></button>
       {error && <p className="error" role="alert">{error}</p>}
       <noscript><a className="landing-text-link" href={`https://wa.me/${number}`}>Abrir el chat de WhatsApp</a></noscript>

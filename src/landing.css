@@ -28,13 +28,12 @@
 
 .landing-hero { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) minmax(0, 1.07fr); gap: clamp(2rem, 6vw, 6rem);
   padding-block: clamp(2.6rem, 4.5vw, 4.15rem) clamp(3rem, 5.6vw, 5.3rem); }
-.landing-eyebrow { display: flex; gap: .65rem; align-items: center; color: var(--landing-green); font-weight: 700; font-size: .85rem; margin-bottom: 1.38rem; }
-.landing-eyebrow > span { width: .5rem; height: .5rem; background: #458961; border-radius: 50%; flex: 0 0 auto; }
 .landing-hero h1 { font-size: clamp(3.45rem, 6.5vw, 6.95rem); line-height: .97; letter-spacing: -.078em; font-weight: 780; }
 .landing-hero h1 em { display: block; color: var(--landing-green); font-family: Georgia, 'Times New Roman', serif; font-weight: 400;
   font-size: .8em; letter-spacing: -.078em; line-height: 1.04; margin-top: .08em; }
 .landing-lead { max-width: 36ch; margin-top: 1.6rem; color: var(--landing-muted); font-size: clamp(1.07rem, 1.42vw, 1.24rem); line-height: 1.55; }
 .landing-hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem 1.45rem; margin-top: 1.78rem; }
+.landing-hero-note { margin-top: .92rem; color: var(--landing-muted); font-size: .87rem; }
 .landing-button { display: inline-flex; align-items: center; justify-content: center; gap: .85rem; min-height: 52px; padding: .78rem 1.25rem;
   border-radius: 9px; background: var(--landing-green); color: #fff; font-weight: 740; text-decoration: none; white-space: nowrap; }
 .landing-button:hover { background: #0c3827; }
@@ -61,7 +60,6 @@
 
 .landing-flow { display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1fr); gap: clamp(2rem, 8vw, 8rem); align-items: center;
   padding-block: clamp(4.3rem, 8vw, 7.4rem); }
-.landing-section-label { margin-bottom: .8rem; font-size: .86rem; font-weight: 760; color: var(--landing-green); }
 .landing main h2 { font-size: clamp(2.35rem, 4.3vw, 4.25rem); letter-spacing: -.065em; font-weight: 770; line-height: 1.02; }
 .landing-steps { display: grid; gap: 1.15rem; list-style: none; margin: 1.85rem 0 0; padding: 0; counter-reset: landing-step; }
 .landing-steps li { display: grid; grid-template-columns: 2.35rem minmax(0, 1fr); gap: .76rem; counter-increment: landing-step; }
@@ -90,13 +88,22 @@
 .landing-chat-hint { color: var(--landing-muted); text-align: right; font-size: .84rem; padding-top: .2rem; }
 
 .landing-features { padding-block: clamp(3.65rem, 7.7vw, 6.7rem); background: #162f23; color: #f9f9ee; }
-.landing-features .landing-section-label { color: var(--landing-lime); }
 .landing-features h2 { max-width: 19ch; }
 .landing-feature-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-top: clamp(1.8rem, 4vw, 3.15rem); }
 .landing-feature-grid article { padding: clamp(1.15rem, 2.4vw, 1.85rem); border: 1px solid #416052; border-radius: 14px; background: #203d2f; }
 .landing-feature-icon { display: grid; place-items: center; width: 2.55rem; height: 2.55rem; margin-bottom: 1.12rem; border-radius: 8px;
   background: #314c37; color: var(--landing-lime); font-size: 1.24rem; line-height: 1; font-weight: 700; }
 .landing-feature-grid p { max-width: 35ch; color: #d7e2d6; font-size: .96rem; }
+
+.landing-setup { display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1fr); align-items: center;
+  gap: clamp(1.25rem, 6vw, 6rem); padding-top: clamp(3.7rem, 7vw, 6.5rem); }
+.landing-setup h2 { max-width: 14ch; }
+.landing-setup p { color: var(--landing-muted); }
+.landing-setup h2 + p { max-width: 39ch; margin-top: .95rem; }
+.landing-setup-details { display: grid; gap: .95rem; padding: clamp(1.2rem, 3vw, 2rem);
+  border: 1px solid var(--landing-line); border-radius: 16px; background: #fffef8; }
+.landing-setup-details > div + div { border-top: 1px solid var(--landing-line); padding-top: .95rem; }
+.landing-setup-details h3 { margin: 0 0 .24rem; font-size: 1.08rem; }
 
 .landing-pricing { padding-top: clamp(3.7rem, 7vw, 6.5rem); }
 .landing-pricing-grid { display: grid; grid-template-columns: 1fr 1fr; margin-top: 1.55rem; overflow: hidden;
@@ -135,11 +142,13 @@
 .landing-demo-form input { min-width: 0; font-size: 16px; }
 .landing-demo-form input::placeholder { color: #5a695b; }
 .landing-demo-form p:not(.error) { color: var(--landing-muted); font-size: .9rem; }
+.landing-demo-form p a, .landing-contact { color: var(--landing-green); text-underline-offset: 3px; }
 .landing-demo-form .landing-button { justify-self: start; max-width: 100%; text-align: center; white-space: normal; }
 .landing-demo-form .landing-button:disabled { opacity: .63; }
 .landing-footer { border-top: 1px solid var(--landing-line); background: #eef0e3; }
 .landing-footer-inner { display: flex; align-items: center; justify-content: space-between; gap: 1.05rem; flex-wrap: wrap; padding-block: 1.5rem; }
 .landing-footer-inner p { color: var(--landing-muted); font-size: .87rem; margin-top: .35rem; }
+.landing-contact { display: inline-block; margin-top: .35rem; font-size: .88rem; overflow-wrap: anywhere; }
 .landing-footer-links { display: flex; align-items: baseline; flex-wrap: wrap; gap: .65rem 1.2rem; }
 .landing-footer-links .privacy-links { margin: 0; }
 
@@ -154,6 +163,7 @@
   .landing-hero-copy h1 { animation-delay: .07s; }
   .landing-hero-copy .landing-lead { animation-delay: .14s; }
   .landing-hero-copy .landing-hero-actions { animation-delay: .21s; }
+  .landing-hero-copy .landing-hero-note { animation-delay: .27s; }
   .landing-photo { animation: landing-intro .88s var(--landing-ease) .08s both; }
   .landing-appointment-card { animation: landing-confirmation .7s var(--landing-ease) .3s both; }
   .landing-chat-result .landing-message { animation: landing-confirmation .38s var(--landing-ease) both; }
@@ -210,7 +220,7 @@
   .landing-header-inner { grid-template-columns: minmax(0, 1fr) auto; min-height: 65px; gap: .6rem; }
   .landing-brand { width: min(166px, 100%); }
   .landing-nav { display: none; }
-  .landing-hero, .landing-flow, .landing-faq, .landing-final { grid-template-columns: 1fr; }
+  .landing-hero, .landing-flow, .landing-setup, .landing-faq, .landing-final { grid-template-columns: 1fr; }
   .landing-hero { padding-block: 2.6rem 2.8rem; gap: 1.55rem; }
   .landing-hero h1 { font-size: clamp(3.4rem, 10vw, 5.25rem); max-width: 12ch; }
   .landing-hero-visual { width: 100%; }

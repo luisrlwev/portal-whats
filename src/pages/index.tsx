@@ -8,7 +8,7 @@ import { demoWhatsAppNumber } from '../demo-request.ts';
 import { PrivacyLinks } from '../components/PrivacyPage.tsx';
 import { SiteLogo } from '../components/SiteLogo.tsx';
 import { getPrivacyAvailability } from '../server/privacy.ts';
-import { agencyDemoWhatsApp, agencyName, portalLoginPath, siteName, siteOrigin } from '../site.ts';
+import { agencyDemoWhatsApp, agencyEmail, agencyName, portalLoginPath, siteName, siteOrigin } from '../site.ts';
 
 interface LandingProps { privacyAvailable: boolean; demoNumber: string | null }
 
@@ -19,20 +19,21 @@ export const getStaticProps: GetStaticProps<LandingProps> = async context => {
 };
 
 const cover = '/citas-por-whats-portada.webp';
-const pageTitle = 'Citas por Whats | Recibe y confirma citas por WhatsApp';
-const description = 'Responde preguntas por WhatsApp, ofrece horarios libres y guarda cada reserva en la agenda de tu equipo. Solicita una demo de Citas por Whats.';
+const pageTitle = 'Agenda de citas por WhatsApp para negocios | Citas por Whats';
+const description = 'Confirma citas por WhatsApp mientras atiendes. Tu asistente responde dudas, ofrece horarios libres y registra las reservas en tu agenda. Prueba la demo sin registro.';
 const times = ['10:30 a. m.', '12:00 p. m.'];
 
 const features = [
-  { icon: '▦', title: 'Agenda compartida', body: 'Define tus horarios, bloquea días y consulta las próximas citas desde el portal.' },
-  { icon: '≋', title: 'Respuestas con tu información', body: 'Agrega tus servicios y preguntas frecuentes. El asistente usa esa información para responder mensajes y notas de voz.' },
-  { icon: '↔', title: 'Atención en equipo', body: 'Asigna conversaciones y pasa la atención a una persona cuando el cliente necesite ayuda.' },
+  { icon: '▦', title: 'Tú decides qué se puede reservar', body: 'Define los días de atención, la duración de las citas y las fechas bloqueadas. El asistente ofrece los espacios libres de tu agenda.' },
+  { icon: '≋', title: 'Responde las preguntas de siempre', body: 'Agrega tus servicios, precios y preguntas frecuentes a la guía del negocio. El asistente la usa para responder mensajes y notas de voz.' },
+  { icon: '↔', title: 'Tu equipo puede tomar la conversación', body: 'Lee, responde y asigna chats desde una bandeja compartida. Cuando hace falta atención personal, tu equipo puede continuar desde ahí.' },
 ];
 
 const questions = [
-  { title: '¿Puedo seguir usando WhatsApp Business en mi celular?', answer: 'La conexión admite coexistencia con la app de WhatsApp Business para números elegibles. En la demo revisamos qué necesita tu cuenta para conectarse.' },
-  { title: '¿Quién decide qué horarios se pueden reservar?', answer: 'Tú defines los días de atención, la duración de las citas y las fechas bloqueadas. El asistente consulta los espacios libres antes de ofrecer un horario.' },
-  { title: '¿Puedo responder desde el portal?', answer: 'Sí. Tu equipo tiene una bandeja donde puede leer, responder y dar seguimiento a las conversaciones del negocio.' },
+  { title: '¿Tengo que cambiar mi número?', answer: 'Si Meta permite conectar tu número actual, tus clientes pueden seguir escribiéndote ahí y tú puedes seguir usando WhatsApp Business en el celular. Revisamos la compatibilidad contigo antes de conectarlo.' },
+  { title: '¿Qué pasa con mis chats anteriores?', answer: 'Puedes conservar tus conversaciones previas en WhatsApp Business. Durante la conexión puedes omitir compartir el historial y empezar a atender mensajes nuevos desde el portal.' },
+  { title: '¿Cómo se cuentan las conversaciones con IA?', answer: 'El primer intento de respuesta automática en cada conversación cuenta una vez al mes. Los siguientes mensajes de esa misma conversación usan el mismo lugar. Al agotar el cupo, tu equipo puede atender los chats nuevos desde la bandeja.' },
+  { title: '¿Qué voy a ver en la demo?', answer: 'Te mostramos cómo se configura la disponibilidad, cómo se confirma una cita y cómo puede intervenir tu equipo si una conversación necesita atención personal.' },
 ];
 
 function useLandingReveals() {
@@ -129,13 +130,13 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
     <main id="inicio" tabIndex={-1}>
       <section className="landing-container landing-hero" aria-labelledby="landing-title">
         <div className="landing-hero-copy">
-          <p className="landing-eyebrow"><span aria-hidden="true" /> Para negocios que atienden con cita</p>
-          <h1 id="landing-title">Tus citas, confirmadas <em>por WhatsApp.</em></h1>
-          <p className="landing-lead">Mientras tú atiendes, tu asistente responde preguntas, ofrece horarios libres y guarda cada reserva en la agenda de tu equipo.</p>
+          <h1 id="landing-title">Agenda citas <em>por WhatsApp.</em></h1>
+          <p className="landing-lead">Cuando estás con un cliente y llega un mensaje, tu asistente responde, ofrece los horarios que tienes libres y confirma la cita en el mismo chat.</p>
           <div className="landing-hero-actions">
             <DemoButton />
-            <a className="landing-text-link" href="#como-funciona">Ver cómo funciona <span aria-hidden="true">↓</span></a>
+            <Link className="landing-text-link" href="/demo">Probar demo sin registro <span aria-hidden="true">↗</span></Link>
           </div>
+          <p className="landing-hero-note">API oficial de WhatsApp Business · Configuración inicial incluida</p>
         </div>
 
         <figure className="landing-hero-visual">
@@ -152,16 +153,15 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
 
       <div className="landing-audience">
         <div className="landing-container landing-audience-inner" data-reveal="rise">
-          <p>Para negocios que se organizan por horario</p>
+          <p>Para negocios que reciben citas por WhatsApp</p>
           <ul aria-label="Tipos de negocios">
-            <li>Consultorios</li><li>Salones y estudios</li><li>Restaurantes</li><li>Servicios profesionales</li>
+            <li>Salones y barberías</li><li>Estudios de belleza</li><li>Consultorios</li><li>Servicios profesionales</li>
           </ul>
         </div>
       </div>
 
       <section className="landing-container landing-flow" id="como-funciona" aria-labelledby="landing-flow-title">
         <div data-reveal="rise">
-          <p className="landing-section-label">Cómo funciona</p>
           <h2 id="landing-flow-title">Del mensaje a la cita confirmada.</h2>
           <ol className="landing-steps">
             <li><div><h3>Tu cliente escribe</h3><p>Pide una cita por mensaje o con una nota de voz.</p></div></li>
@@ -174,8 +174,7 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
 
       <section className="landing-features" id="funciones" aria-labelledby="landing-features-title">
         <div className="landing-container">
-          <p className="landing-section-label" data-reveal="rise">Para tu equipo</p>
-          <h2 id="landing-features-title" data-reveal="rise">Tus conversaciones y tu agenda, en el mismo lugar.</h2>
+          <h2 id="landing-features-title" data-reveal="rise">Automatiza las citas y conserva el control.</h2>
           <div className="landing-feature-grid">
             {features.map(feature => <article key={feature.title} data-reveal="rise">
               <span className="landing-feature-icon" aria-hidden="true">{feature.icon}</span>
@@ -185,15 +184,26 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
         </div>
       </section>
 
+      <section className="landing-container landing-setup" aria-labelledby="landing-setup-title">
+        <div data-reveal="rise">
+          <h2 id="landing-setup-title">Te acompañamos desde la conexión.</h2>
+          <p>El equipo de {agencyName} te ayuda a cargar tus servicios y dejar lista tu disponibilidad para recibir reservas.</p>
+        </div>
+        <div className="landing-setup-details" data-reveal="after">
+          <div><h3>Tú autorizas el acceso</h3><p>Durante la conexión, eliges en Meta la cuenta y el número de WhatsApp Business que quieres vincular al portal.</p></div>
+          <div><h3>Probamos con tu equipo</h3><p>Revisamos una reserva de principio a fin para comprobar qué recibe tu cliente y dónde queda registrada la cita.</p></div>
+        </div>
+      </section>
+
       <section className="landing-container landing-pricing" id="precios" aria-labelledby="landing-pricing-title">
-        <h2 id="landing-pricing-title" data-reveal="rise">Precios</h2>
+        <h2 id="landing-pricing-title" data-reveal="rise">Cuánto cuesta</h2>
         <div className="landing-pricing-grid" data-reveal="scale">
           <div className="landing-plan">
             <h3>Plan mensual</h3>
             <p className="landing-price"><strong>$1,299</strong> <span>MXN al mes</span></p>
             <p>Para un negocio con un número de WhatsApp.</p>
             <ul>
-              <li>Configuración inicial incluida</li>
+              <li>Conexión y configuración inicial incluidas</li>
               <li>Agenda y confirmación de citas por WhatsApp</li>
               <li>Hasta 1,000 conversaciones con IA al mes</li>
               <li>Bandeja compartida y atención manual para tu equipo</li>
@@ -203,7 +213,7 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
           <div className="landing-launch">
             <h3>Oferta de lanzamiento</h3>
             <p className="landing-price"><strong>$999</strong> <span>MXN al mes</span></p>
-            <p>Durante los primeros dos meses, sin costo de configuración, para los primeros tres negocios.</p>
+            <p>Este precio aplica los primeros dos meses para los primeros tres negocios que contraten.</p>
             <p className="landing-launch-terms">A partir del tercer mes, la mensualidad es de $1,299 MXN.</p>
             <DemoButton />
           </div>
@@ -212,7 +222,7 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
       </section>
 
       <section className="landing-container landing-faq" aria-labelledby="landing-faq-title">
-        <h2 id="landing-faq-title" data-reveal="rise">Antes de la demo</h2>
+        <h2 id="landing-faq-title" data-reveal="rise">Preguntas frecuentes</h2>
         <div className="landing-questions" data-reveal="after">
           {questions.map(question => <details key={question.title}>
             <summary>{question.title}</summary><p>{question.answer}</p>
@@ -220,12 +230,12 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
         </div>
       </section>
 
-      <DemoRequestForm number={demoNumber} />
+      <DemoRequestForm number={demoNumber} privacyAvailable={privacyAvailable} />
     </main>
 
     <footer className="landing-footer">
       <div className="landing-container landing-footer-inner">
-        <div><SiteLogo className="landing-brand" /><p>Un servicio de {agencyName}.</p></div>
+        <div><SiteLogo className="landing-brand" /><p>Un servicio de {agencyName}.</p><a className="landing-contact" href={`mailto:${agencyEmail}`}>{agencyEmail}</a></div>
         <div className="landing-footer-links">
           <a href="#precios">Precios</a>
           <Link href={portalLoginPath}>Acceso a clientes</Link>
