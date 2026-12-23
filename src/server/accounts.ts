@@ -1,12 +1,14 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
-import type { AdminBusiness, AdminMember, OwnerProfile } from '../types.ts';
+import type { AdminBusiness, AdminMember, OwnerProfile, OwnerTwoStep } from '../types.ts';
 import type { Database, Queries } from './database.ts';
-import { createAdminMfaSecret, verifyAdminMfaCode } from './admin-mfa.ts';
+import { authenticatorUri, createMfaSecret, verifyMfaCode } from './admin-mfa.ts';
 
 export const sessionLength = 8 * 60 * 60 * 1000;
 export const loginAttemptWindow = 5 * 60_000;
 const invitationLength = 48 * 60 * 60 * 1000;
 const supportLength = 15 * 60 * 1000;
+const ownerMfaWindow = 10 * 60 * 1000;
+const recoveryCodeCount = 8;
 export const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
 const randomToken = () => randomBytes(32).toString('hex');
 export const loginAccountAttemptKey = (email: string) => `login:account:${email}`;
@@ -46,6 +48,7 @@ type Account = { id: string; email: string; password_hash: string | null } & (
 );
 type MemberAction = 'suspend' | 'reactivate' | 'delete';
 type Owner = { id: string; businessId: string };
+type MfaFactor = { secret_encrypted: string; last_counter: number | null };
 
 export async function requireOwner(tx: Queries, actor: Owner) {
   if (await findBusinessSuspension(tx, actor.businessId)) throw new AccountError(403, businessSuspendedMessage);
@@ -71,6 +74,18 @@ export const accountSchema = `
   CREATE TABLE IF NOT EXISTS @admin_mfa (
     account_id TEXT PRIMARY KEY REFERENCES @accounts(id) ON DELETE CASCADE,
     secret_encrypted TEXT NOT NULL, last_counter BIGINT
+  );
+  CREATE TABLE IF NOT EXISTS @owner_mfa (
+    account_id TEXT PRIMARY KEY REFERENCES @accounts(id) ON DELETE CASCADE,
+    secret_encrypted TEXT NOT NULL, last_counter BIGINT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS @owner_mfa_setup (
+    account_id TEXT PRIMARY KEY REFERENCES @accounts(id) ON DELETE CASCADE,
+    session_hash TEXT NOT NULL, secret_encrypted TEXT NOT NULL, expires_at BIGINT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS @owner_recovery_codes (
+    account_id TEXT NOT NULL REFERENCES @owner_mfa(account_id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL, PRIMARY KEY (account_id, code_hash)
   );
   CREATE TABLE IF NOT EXISTS @invitations (
     token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL UNIQUE REFERENCES @accounts(id), expires_at BIGINT NOT NULL
@@ -131,13 +146,66 @@ export function accountStore(db: Database, initialKnowledge: string, adminMfaKey
 
   async function ownerAccount(tx: Queries, actor: Owner, sessionToken: string) {
     await requireOwner(tx, actor);
-    const account = await tx.get<OwnerProfile & { password_hash: string }>(`
-      SELECT a.profile_name AS name, a.email, a.password_hash FROM @accounts a
+    const account = await tx.get<OwnerProfile & { password_hash: string; owner_recovered_at: number | null }>(`
+      SELECT a.profile_name AS name, a.email, a.password_hash, s.owner_recovered_at FROM @accounts a
       JOIN @account_sessions s ON s.account_id = a.id
+      LEFT JOIN @owner_mfa m ON m.account_id = a.id
       WHERE a.id = ? AND a.business_id = ? AND a.role = 'member' AND a.password_hash IS NOT NULL
-        AND s.token_hash = ? AND s.expires_at > ?`, actor.id, actor.businessId, tokenHash(sessionToken), Date.now());
+        AND s.token_hash = ? AND s.expires_at > ? AND (m.account_id IS NULL OR s.owner_mfa_verified = 1)`,
+    actor.id, actor.businessId, tokenHash(sessionToken), Date.now());
     if (!account) throw new AccountError(401, 'Inicia sesión para continuar.');
     return account;
+  }
+
+  const ownerFactor = (query: Queries, accountId: string) => query.get<MfaFactor>(
+    'SELECT secret_encrypted, last_counter FROM @owner_mfa WHERE account_id = ?', accountId);
+  const recentRecovery = (at: number | null) => at !== null && at > Date.now() - ownerMfaWindow;
+
+  function ownerKey() {
+    if (!adminMfaKey) throw new AccountError(503, 'La verificación en dos pasos no está disponible por el momento.');
+    return adminMfaKey;
+  }
+
+  function requireCurrentPassword(password: string, hash: string) {
+    if (!verifyPassword(password, hash)) throw new AccountError(400, 'La contraseña actual es incorrecta.');
+  }
+
+  async function verifyOwnerFactor(tx: Queries, id: string, factor: MfaFactor, code: string, now: number, invalidStatus = 400) {
+    const key = ownerKey();
+    const recoveryCode = code.replace(/[\s-]/g, '').toUpperCase();
+    if (/^[0-9A-F]{24}$/.test(recoveryCode)) {
+      if (await tx.run('DELETE FROM @owner_recovery_codes WHERE account_id = ? AND code_hash = ?', id, tokenHash(recoveryCode))) return true;
+    } else {
+      const counter = verifyMfaCode(key, id, 'owner', factor.secret_encrypted, code, now, factor.last_counter);
+      if (counter !== null) {
+        await tx.run('UPDATE @owner_mfa SET last_counter = ? WHERE account_id = ?', counter, id);
+        return false;
+      }
+    }
+    throw new AccountError(invalidStatus, 'El código es incorrecto, venció o ya se usó.');
+  }
+
+  async function newRecoveryCodes(tx: Queries, id: string) {
+    const codes: string[] = [];
+    await tx.run('DELETE FROM @owner_recovery_codes WHERE account_id = ?', id);
+    for (let index = 0; index < recoveryCodeCount; index += 1) {
+      const code = randomBytes(12).toString('hex').toUpperCase();
+      await tx.run('INSERT INTO @owner_recovery_codes (account_id, code_hash) VALUES (?, ?)', id, tokenHash(code));
+      codes.push(code.match(/.{4}/g)!.join('-'));
+    }
+    return codes;
+  }
+
+  async function issueSession(tx: Queries, id: string, now: number, proof: { admin?: boolean; owner?: boolean; recovered?: boolean }) {
+    const token = randomToken();
+    await tx.run(`INSERT INTO @account_sessions (token_hash, account_id, expires_at, admin_mfa_verified, owner_mfa_verified, owner_recovered_at)
+      VALUES (?, ?, ?, ?, ?, ?)`, tokenHash(token), id, now + sessionLength, proof.admin ? 1 : 0, proof.owner ? 1 : 0, proof.recovered ? now : null);
+    return token;
+  }
+
+  async function replaceOwnerSessions(tx: Queries, id: string, verified: boolean) {
+    await tx.run('DELETE FROM @account_sessions WHERE account_id = ?', id);
+    return issueSession(tx, id, Date.now(), { owner: verified });
   }
 
   return {
@@ -151,18 +219,84 @@ export function accountStore(db: Database, initialKnowledge: string, adminMfaKey
         return { name, email: account.email };
       });
     },
-    changeOwnerPassword(actor: Owner, sessionToken: string, currentPassword: string, newPassword: string) {
+    changeOwnerPassword(actor: Owner, sessionToken: string, currentPassword: string, newPassword: string, code = '') {
       return db.transaction(async tx => {
         const account = await ownerAccount(tx, actor, sessionToken);
-        if (!verifyPassword(currentPassword, account.password_hash)) throw new AccountError(400, 'La contraseña actual es incorrecta.');
+        requireCurrentPassword(currentPassword, account.password_hash);
         if (currentPassword === newPassword) throw new AccountError(400, 'Elige una contraseña diferente de la actual.');
+        const factor = await ownerFactor(tx, actor.id);
+        if (factor) await verifyOwnerFactor(tx, actor.id, factor, code, Date.now());
         const hash = passwordHash(newPassword);
         await tx.run('UPDATE @accounts SET password_hash = ?, password_changed = 1 WHERE id = ?', hash, actor.id);
         await tx.run('DELETE FROM @account_sessions WHERE account_id = ?', actor.id);
+        await tx.run('DELETE FROM @owner_mfa_setup WHERE account_id = ?', actor.id);
         if (actor.id === `legacy:${actor.businessId}`) {
           await tx.run('UPDATE @users SET password_hash = ? WHERE business_id = ?', hash, actor.businessId);
           await tx.run('DELETE FROM @sessions WHERE business_id = ?', actor.businessId);
         }
+      });
+    },
+    async ownerTwoStep(id: string, sessionToken: string): Promise<OwnerTwoStep> {
+      const state = await db.get<{ enabled: boolean | number; remaining: number; owner_recovered_at: number | null }>(`
+        SELECT m.account_id IS NOT NULL AS enabled, s.owner_recovered_at,
+          (SELECT COUNT(*) FROM @owner_recovery_codes r WHERE r.account_id = s.account_id) AS remaining
+        FROM @account_sessions s LEFT JOIN @owner_mfa m ON m.account_id = s.account_id
+        WHERE s.account_id = ? AND s.token_hash = ? AND s.expires_at > ? AND (m.account_id IS NULL OR s.owner_mfa_verified = 1)`,
+      id, tokenHash(sessionToken), Date.now());
+      if (!state) throw new AccountError(401, 'Inicia sesión para continuar.');
+      return { available: Boolean(adminMfaKey), enabled: Boolean(state.enabled), remainingCodes: state.remaining, recentRecovery: recentRecovery(state.owner_recovered_at) };
+    },
+    prepareOwnerMfa(actor: Owner, sessionToken: string, password: string) {
+      return db.transaction(async tx => {
+        const account = await ownerAccount(tx, actor, sessionToken);
+        requireCurrentPassword(password, account.password_hash);
+        if (await ownerFactor(tx, actor.id)) throw new AccountError(409, 'La verificación en dos pasos ya está activa.');
+        const { secret, storedSecret } = createMfaSecret(ownerKey(), actor.id, 'owner');
+        const expiresAt = Date.now() + ownerMfaWindow;
+        await tx.run(`INSERT INTO @owner_mfa_setup (account_id, session_hash, secret_encrypted, expires_at) VALUES (?, ?, ?, ?)
+          ON CONFLICT (account_id) DO UPDATE SET session_hash = excluded.session_hash, secret_encrypted = excluded.secret_encrypted,
+            expires_at = excluded.expires_at`, actor.id, tokenHash(sessionToken), storedSecret, expiresAt);
+        return { secret, uri: authenticatorUri(account.email, secret) };
+      });
+    },
+    cancelOwnerMfaSetup(actor: Owner, sessionToken: string) {
+      return db.transaction(async tx => {
+        await ownerAccount(tx, actor, sessionToken);
+        await tx.run('DELETE FROM @owner_mfa_setup WHERE account_id = ? AND session_hash = ?', actor.id, tokenHash(sessionToken));
+      });
+    },
+    enableOwnerMfa(actor: Owner, sessionToken: string, code: string) {
+      return db.transaction(async tx => {
+        await ownerAccount(tx, actor, sessionToken);
+        const key = ownerKey();
+        if (await ownerFactor(tx, actor.id)) throw new AccountError(409, 'La verificación en dos pasos ya está activa.');
+        const now = Date.now();
+        const pending = await tx.get<{ secret_encrypted: string }>(`SELECT secret_encrypted FROM @owner_mfa_setup
+          WHERE account_id = ? AND session_hash = ? AND expires_at > ?`, actor.id, tokenHash(sessionToken), now);
+        if (!pending) throw new AccountError(409, 'Inicia de nuevo la configuración para obtener una clave vigente.');
+        const counter = verifyMfaCode(key, actor.id, 'owner', pending.secret_encrypted, code, now, null);
+        if (counter === null) throw new AccountError(400, 'La app autenticadora no confirmó el código. Prueba con un código nuevo.');
+        await tx.run('INSERT INTO @owner_mfa (account_id, secret_encrypted, last_counter) VALUES (?, ?, ?)', actor.id, pending.secret_encrypted, counter);
+        await tx.run('DELETE FROM @owner_mfa_setup WHERE account_id = ?', actor.id);
+        const recoveryCodes = await newRecoveryCodes(tx, actor.id);
+        const token = await replaceOwnerSessions(tx, actor.id, true);
+        return { token, recoveryCodes };
+      });
+    },
+    updateOwnerMfa(actor: Owner, sessionToken: string, action: 'disable' | 'replace-codes', password: string, code: string) {
+      return db.transaction(async tx => {
+        const account = await ownerAccount(tx, actor, sessionToken);
+        requireCurrentPassword(password, account.password_hash);
+        const factor = await ownerFactor(tx, actor.id);
+        if (!factor) throw new AccountError(409, 'Activa la verificación en dos pasos primero.');
+        if (action !== 'disable' || code || !recentRecovery(account.owner_recovered_at)) {
+          await verifyOwnerFactor(tx, actor.id, factor, code, Date.now());
+        }
+        let recoveryCodes: string[] | undefined;
+        if (action === 'disable') await tx.run('DELETE FROM @owner_mfa WHERE account_id = ?', actor.id);
+        else recoveryCodes = await newRecoveryCodes(tx, actor.id);
+        const token = await replaceOwnerSessions(tx, actor.id, action !== 'disable');
+        return { token, recoveryCodes };
       });
     },
     async authenticate(email: string, password: string) {
@@ -181,7 +315,7 @@ export function accountStore(db: Database, initialKnowledge: string, adminMfaKey
         }
         const enrolled = await tx.get('SELECT 1 FROM @admin_mfa WHERE account_id = ?', account.id);
         if (enrolled && !replace) throw new AccountError(409, 'Ya hay una clave configurada. Usa --replace si necesitas invalidarla.');
-        const { secret, storedSecret } = createAdminMfaSecret(adminMfaKey, account.id);
+        const { secret, storedSecret } = createMfaSecret(adminMfaKey, account.id, 'admin');
         await tx.run(`INSERT INTO @admin_mfa (account_id, secret_encrypted) VALUES (?, ?)
           ON CONFLICT (account_id) DO UPDATE SET secret_encrypted = excluded.secret_encrypted, last_counter = NULL`,
         account.id, storedSecret);
@@ -198,21 +332,29 @@ export function accountStore(db: Database, initialKnowledge: string, adminMfaKey
         if (stored.business_suspended) throw new AccountError(403, businessSuspendedMessage);
         const now = Date.now();
         const isAdmin = stored.role === 'superadmin';
+        let recovered = false;
+        let ownerVerified = false;
         if (isAdmin) {
-          const factor = await tx.get<{ secret_encrypted: string; last_counter: number | null }>(
+          const factor = await tx.get<MfaFactor>(
             'SELECT secret_encrypted, last_counter FROM @admin_mfa WHERE account_id = ?', stored.id);
           if (!adminMfaKey || !factor) {
             throw new AccountError(503, 'Activa la verificación en dos pasos del superadministrador para iniciar sesión.');
           }
-          if (code === undefined) return null;
-          const counter = verifyAdminMfaCode(adminMfaKey, stored.id, factor.secret_encrypted, code, now, factor.last_counter);
+          if (code === undefined) return { requiresSecondFactor: true } as const;
+          const counter = verifyMfaCode(adminMfaKey, stored.id, 'admin', factor.secret_encrypted, code, now, factor.last_counter);
           if (counter === null) throw new AccountError(401, 'El código es incorrecto o ya se usó. Prueba con un código nuevo.');
           await tx.run('UPDATE @admin_mfa SET last_counter = ? WHERE account_id = ?', counter, stored.id);
+        } else {
+          const factor = await ownerFactor(tx, stored.id);
+          if (factor) {
+            ownerKey();
+            if (code === undefined) return { requiresSecondFactor: true, allowsRecovery: true } as const;
+            recovered = await verifyOwnerFactor(tx, stored.id, factor, code, now, 401);
+            ownerVerified = true;
+          }
         }
-        const token = randomToken();
         await tx.run('DELETE FROM @account_sessions WHERE expires_at <= ? OR token_hash = ?', now, tokenHash(previousToken));
-        await tx.run('INSERT INTO @account_sessions (token_hash, account_id, expires_at, admin_mfa_verified) VALUES (?, ?, ?, ?)',
-          tokenHash(token), stored.id, now + sessionLength, isAdmin ? 1 : 0);
+        const token = await issueSession(tx, stored.id, now, { admin: isAdmin, owner: ownerVerified, recovered });
         await tx.run('DELETE FROM @login_attempts WHERE key_hash = ?', tokenHash(loginAccountAttemptKey(account.email)));
         return token;
       });
@@ -225,7 +367,9 @@ export function accountStore(db: Database, initialKnowledge: string, adminMfaKey
           LEFT JOIN @business_owners o ON o.account_id = a.id
           LEFT JOIN @suspended_accounts suspended ON suspended.account_id = a.id
           LEFT JOIN @suspended_businesses b ON b.business_id = a.business_id
+          LEFT JOIN @owner_mfa m ON m.account_id = a.id
           WHERE s.token_hash = ? AND s.expires_at > ? AND suspended.account_id IS NULL AND b.business_id IS NULL
+            AND (m.account_id IS NULL OR s.owner_mfa_verified = 1)
             AND (a.role <> 'superadmin' OR (? = 1 AND s.admin_mfa_verified = 1))`, tokenHash(token), Date.now(), adminMfaKey ? 1 : 0);
     },
     endSession(token: string) {

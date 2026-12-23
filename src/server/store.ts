@@ -166,6 +166,13 @@ export async function openStore(config: PortalConfig) {
         `);
         await run("INSERT INTO @portal_migrations VALUES ('owner-profile-v1')");
       }
+      if (!await get("SELECT id FROM @portal_migrations WHERE id = 'owner-mfa-v1'")) {
+        await exec(`
+          ALTER TABLE @account_sessions ADD COLUMN owner_mfa_verified INTEGER NOT NULL DEFAULT 0 CHECK (owner_mfa_verified IN (0, 1));
+          ALTER TABLE @account_sessions ADD COLUMN owner_recovered_at BIGINT;
+        `);
+        await run("INSERT INTO @portal_migrations VALUES ('owner-mfa-v1')");
+      }
       for (const business of config.businesses) {
         if (await get('SELECT 1 FROM @deleted_seed_businesses WHERE id = ?', business.id)) continue;
         const slot = business.id.toUpperCase();

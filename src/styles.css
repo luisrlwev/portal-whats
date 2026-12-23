@@ -180,6 +180,14 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .owner-account fieldset { display: grid; gap: .9rem; min-width: 0; margin: 0; border: 0; padding: 0; }
 .owner-account input[readonly] { background: var(--paper); }
 .owner-account p { color: var(--muted); }
+.owner-two-step canvas { display: block; max-width: 100%; height: auto; }
+.owner-two-step summary { cursor: pointer; }
+.owner-setup-key { display: block; margin-top: .5rem; overflow-wrap: anywhere; }
+.owner-mfa-actions { display: flex; flex-wrap: wrap; gap: .55rem; }
+.owner-recovery-codes { display: grid; gap: .65rem; }
+.owner-recovery-codes h3, .owner-recovery-codes ul { margin: 0; }
+.owner-recovery-codes ul { display: grid; gap: .25rem; padding-inline-start: 1.35rem; }
+.owner-recovery-codes code { overflow-wrap: anywhere; }
 .branding-settings fieldset { min-width: 0; display: grid; gap: 1.15rem; border: 0; margin: 0; padding: 0; }
 .branding-color, .branding-actions { display: flex; align-items: flex-end; flex-wrap: wrap; gap: .65rem 1rem; }
 .branding-color input { width: 4.5rem; height: 2.55rem; padding: .25rem; }

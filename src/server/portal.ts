@@ -324,7 +324,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         if (!account) throw new HttpError(401, 'Correo o contraseña incorrectos.');
         const code = input.code === undefined ? undefined : typeof input.code === 'string' ? input.code : '';
         const sessionToken = await store.accounts.startSession(account, token, code);
-        if (sessionToken === null) return json(res, { requiresSecondFactor: true });
+        if (typeof sessionToken !== 'string') return json(res, sessionToken);
         setCookie(res, sessionToken, sessionLength / 1000);
         return json(res, { ok: true });
       }
@@ -349,7 +349,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
       if (!account) throw new HttpError(401, 'Inicia sesión para continuar.');
       let businessId = account.business_id;
 
-      if (pathname === '/api/account/profile' || pathname === '/api/account/password') {
+      if (pathname === '/api/account/profile' || pathname === '/api/account/password' || pathname === '/api/account/two-step') {
         if (config.demo || account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede gestionar su cuenta.');
         const actor = { id: account.id, businessId: account.business_id };
         if (pathname === '/api/account/profile') {
@@ -362,8 +362,8 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
             const { name } = objectFields(parseJson(await rawBody(req, 1000)));
             return json(res, await store.accounts.saveOwnerProfile(actor, token, field(name, accountNameLimit, true)));
           }
-        } else if (method === 'POST') {
-          const { currentPassword, newPassword } = objectFields(parseJson(await rawBody(req, 4000)));
+        } else if (pathname === '/api/account/password' && method === 'POST') {
+          const { currentPassword, newPassword, code } = objectFields(parseJson(await rawBody(req, 4000)));
           if (typeof currentPassword !== 'string' || !currentPassword || currentPassword.length > passwordMaxLength) {
             throw new HttpError(400, 'Introduce tu contraseña actual.');
           }
@@ -371,9 +371,33 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
             throw new HttpError(400, `Usa una contraseña nueva de entre ${passwordMinLength} y ${passwordMaxLength} caracteres.`);
           }
           await rateLimit(res, `password-change:${actor.id}`, loginAccountAttemptLimit);
-          await store.accounts.changeOwnerPassword(actor, token, currentPassword, newPassword);
+          await store.accounts.changeOwnerPassword(actor, token, currentPassword, newPassword, typeof code === 'string' ? field(code, 64) : '');
           setCookie(res, '', 0);
           return json(res, { ok: true });
+        } else if (pathname === '/api/account/two-step') {
+          if (method === 'GET') return json(res, await store.accounts.ownerTwoStep(actor.id, token));
+          if (method === 'POST') {
+            const input = objectFields(parseJson(await rawBody(req, 4000)));
+            const { action } = input;
+            const password = typeof input.password === 'string' ? input.password : '';
+            const code = input.code === undefined ? '' : field(input.code, 64);
+            if (action === 'cancel') {
+              await store.accounts.cancelOwnerMfaSetup(actor, token);
+              return json(res, { ok: true });
+            }
+            if (action !== 'prepare' && action !== 'enable' && action !== 'disable' && action !== 'replace-codes') {
+              throw new HttpError(400, 'Selecciona una acción válida.');
+            }
+            if (action !== 'enable' && (!password || password.length > passwordMaxLength)) {
+              throw new HttpError(400, 'Introduce tu contraseña actual.');
+            }
+            await rateLimit(res, `owner-mfa:${actor.id}`, loginAccountAttemptLimit);
+            if (action === 'prepare') return json(res, await store.accounts.prepareOwnerMfa(actor, token, password));
+            const result = action === 'enable' ? await store.accounts.enableOwnerMfa(actor, token, code) :
+              await store.accounts.updateOwnerMfa(actor, token, action, password, code);
+            setCookie(res, result.token, sessionLength / 1000);
+            return json(res, { recoveryCodes: result.recoveryCodes });
+          }
         }
         throw new HttpError(405, 'Método no permitido.');
       }

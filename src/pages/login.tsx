@@ -49,17 +49,20 @@ function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
   const [busy, setBusy] = useState(false);
   const [interactive, setInteractive] = useState(false);
   const [requiresSecondFactor, setRequiresSecondFactor] = useState(false);
+  const [allowsRecovery, setAllowsRecovery] = useState(false);
+  const [useRecovery, setUseRecovery] = useState(false);
   const codeInput = useRef<HTMLInputElement>(null);
   useEffect(() => { setInteractive(true); }, []);
-  useEffect(() => { if (requiresSecondFactor && !busy) codeInput.current?.focus(); }, [requiresSecondFactor, busy]);
+  useEffect(() => { if (requiresSecondFactor && !busy) codeInput.current?.focus(); }, [requiresSecondFactor, busy, useRecovery]);
 
   async function login(email: string, password: string, code?: string) {
     onAttempt();
     setError('');
     setBusy(true);
     try {
-      const result = await request<{ requiresSecondFactor?: true }>('/login', 'POST', { email, password, code });
+      const result = await request<{ requiresSecondFactor?: true; allowsRecovery?: true }>('/login', 'POST', { email, password, code });
       if (result.requiresSecondFactor) {
+        setAllowsRecovery(result.allowsRecovery === true);
         setRequiresSecondFactor(true);
         return;
       }
@@ -90,14 +93,22 @@ function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
         <label>Correo electrónico<input name="email" type="email" autoComplete="username" maxLength={254} readOnly={requiresSecondFactor || busy} required /></label>
         <label>Contraseña<input name="password" type="password" autoComplete="current-password" maxLength={256} readOnly={requiresSecondFactor || busy} required /></label>
         {requiresSecondFactor && <>
-          <label>Código de la app autenticadora
-            <input ref={codeInput} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} readOnly={busy} required />
+          <label>{useRecovery ? 'Código de recuperación' : 'Código de la app autenticadora'}
+            <input key={useRecovery ? 'recovery' : 'authenticator'} ref={codeInput} name="code" type="text" spellCheck={false}
+              inputMode={useRecovery ? 'text' : 'numeric'} autoComplete="one-time-code" pattern={useRecovery ? undefined : '[0-9]{6}'}
+              maxLength={useRecovery ? 64 : 6} readOnly={busy} required />
           </label>
-          <p>Introduce el código de seis dígitos de tu cuenta de superadministrador.</p>
+          <p>{useRecovery ? 'Introduce uno de los códigos que guardaste. Solo se puede usar una vez.' : 'Introduce el código de seis dígitos de tu app autenticadora.'}</p>
+          {allowsRecovery && <button type="button" className="secondary" disabled={busy} onClick={() => {
+            setUseRecovery(value => !value);
+            setError('');
+          }}>{useRecovery ? 'Usar la app autenticadora' : 'Usar un código de recuperación'}</button>}
         </>}
         <button className="primary" disabled={!interactive || busy}>{requiresSecondFactor ? 'Verificar e iniciar sesión' : 'Entrar'}</button>
         {requiresSecondFactor && <button type="reset" className="secondary" disabled={busy} onClick={() => {
           setRequiresSecondFactor(false);
+          setAllowsRecovery(false);
+          setUseRecovery(false);
           setError('');
         }}>Volver al inicio de sesión</button>}
         {(error || (notice && !notice.success)) && <p className="error" role="alert">{error || notice?.message}</p>}

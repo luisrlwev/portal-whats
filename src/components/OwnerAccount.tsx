@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { request } from '../client/api.ts';
 import { accountNameLimit, passwordMaxLength, passwordMinLength } from '../types.ts';
-import type { OwnerProfile } from '../types.ts';
+import type { OwnerProfile, OwnerTwoStep as TwoStepState } from '../types.ts';
+import { OwnerTwoStep } from './OwnerTwoStep.tsx';
 
 interface Props {
   report: (error: unknown) => void;
@@ -12,6 +13,7 @@ interface Props {
 
 export function OwnerAccount({ report, clearError, onPasswordChanged }: Props) {
   const [profile, setProfile] = useState<OwnerProfile | null>(null);
+  const [twoStep, setTwoStep] = useState<TwoStepState | null>(null);
   const [name, setName] = useState('');
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
@@ -20,10 +22,14 @@ export function OwnerAccount({ report, clearError, onPasswordChanged }: Props) {
 
   useEffect(() => {
     const controller = new AbortController();
-    request<OwnerProfile>('/account/profile', 'GET', undefined, controller.signal).then(value => {
+    Promise.all([
+      request<OwnerProfile>('/account/profile', 'GET', undefined, controller.signal),
+      request<TwoStepState>('/account/two-step', 'GET', undefined, controller.signal),
+    ]).then(([value, security]) => {
       if (controller.signal.aborted) return;
       setProfile(value);
       setName(value.name);
+      setTwoStep(security);
     }).catch(report).finally(() => {
       if (!controller.signal.aborted) setLoading(false);
     });
@@ -58,14 +64,14 @@ export function OwnerAccount({ report, clearError, onPasswordChanged }: Props) {
     }
     setSaving(true);
     try {
-      await request('/account/password', 'POST', { currentPassword, newPassword });
+      await request('/account/password', 'POST', { currentPassword, newPassword, code: fields.get('code') });
       onPasswordChanged();
     } catch (error) { report(error); }
     finally { setSaving(false); }
   }
 
   if (loading) return <p role="status">Cargando tu cuenta…</p>;
-  if (!profile) return <button type="button" className="secondary" onClick={() => {
+  if (!profile || !twoStep) return <button type="button" className="secondary" onClick={() => {
     clearError();
     setLoading(true);
     setReload(value => value + 1);
@@ -94,9 +100,13 @@ export function OwnerAccount({ report, clearError, onPasswordChanged }: Props) {
         <p id="owner-password-length">Usa entre {passwordMinLength} y {passwordMaxLength} caracteres.</p>
         <label>Confirmar contraseña nueva<input name="confirmation" type="password" autoComplete="new-password" minLength={passwordMinLength}
           maxLength={passwordMaxLength} required /></label>
+        {twoStep.enabled && <label>Código de la app o de recuperación
+          <input name="code" type="text" autoComplete="one-time-code" spellCheck={false} maxLength={64} required />
+        </label>}
         <p>Al cambiarla, se cerrarán todas las sesiones de tu cuenta.</p>
         <div><button className="primary">Cambiar contraseña</button></div>
       </fieldset>
     </form>
+    <OwnerTwoStep state={twoStep} onChange={setTwoStep} report={report} clearError={clearError} />
   </div>;
 }
