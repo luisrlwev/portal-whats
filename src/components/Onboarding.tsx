@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { request } from '../client/api.ts';
+import { portalOnboardingHash } from '../site.ts';
 import type { OnboardingProgress } from '../types.ts';
 
 export type OnboardingTarget = 'knowledge' | 'agenda' | 'preview';
@@ -85,7 +86,7 @@ export function Onboarding({ onOpen, onExit, report, clearError }: {
         <p>Autoriza tu número de WhatsApp Business. Luego comprueba el recorrido completo desde otro celular.</p>
         {progress.whatsappConnected ? <p className="onboarding-done">Número conectado</p> :
           !progress.whatsappAvailable && <p>La agencia todavía tiene que habilitar la conexión con Meta.</p>}
-        {progress.whatsappAvailable && <a className="text-link" href="/conectar-whatsapp#configuracion">
+        {progress.whatsappAvailable && <a className="text-link" href={`/conectar-whatsapp${portalOnboardingHash}`}>
           {progress.whatsappConnected ? 'Ver conexión de WhatsApp' : 'Conectar WhatsApp'}
         </a>}
         {progress.whatsappConnected && !progress.assistantEnabled && <p>Activa las respuestas automáticas en <button className="onboarding-inline" type="button" onClick={() => onOpen('preview')}>Asistente de IA</button>.</p>}

@@ -5,7 +5,7 @@ import { loadFacebook } from '../client/facebook-sdk.ts';
 import type { FacebookConfig } from '../client/facebook-sdk.ts';
 import { WhatsAppConnectionStatus } from '../components/WhatsAppConnectionStatus.tsx';
 import type { WhatsAppStatus } from '../types.ts';
-import { portalLoginPath, siteName } from '../site.ts';
+import { portalDashboardPath, portalOnboardingHash, siteName } from '../site.ts';
 
 interface Connection extends WhatsAppStatus {
   sdk: FacebookConfig | null;
@@ -25,7 +25,7 @@ export default function ConnectWhatsApp() {
   const cleanup = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    setFromOnboarding(window.location.hash === '#configuracion');
+    setFromOnboarding(window.location.hash === portalOnboardingHash);
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
     request<Connection>(path, 'GET', undefined, signal).then(setConnection).catch(failure => {
@@ -142,7 +142,9 @@ export default function ConnectWhatsApp() {
           {prepared && <button type="button" className="secondary" onClick={cancel}>Cancelar intento</button>}
         </> : <p>La agencia aún tiene que habilitar la conexión con Meta.</p>)}
         {error && <p className="error" role="alert">{error}</p>}
-        {fromOnboarding ? <a href={`${portalLoginPath}#configuracion`}>Volver al recorrido</a> : <a href={portalLoginPath}>Volver al portal</a>}
+        <a href={fromOnboarding ? portalDashboardPath + portalOnboardingHash : portalDashboardPath}>
+          {fromOnboarding ? 'Volver al recorrido' : 'Volver al portal'}
+        </a>
       </div>
     </section></main>
   </>;

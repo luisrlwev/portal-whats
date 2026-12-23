@@ -7,21 +7,21 @@ import { AssistantUsage } from './AssistantUsage.tsx';
 import { SiteLogo } from './SiteLogo.tsx';
 import { WhatsAppConnectionStatus, whatsAppWarnings } from './WhatsAppConnectionStatus.tsx';
 
-interface Props { session: AdminSession; onEnd: (message: string) => void; onSupport: (access: SupportAccess) => void }
+interface Props { session: AdminSession; onEnd: (reason?: 'sesion-vencida') => void; onSupport: (access: SupportAccess) => void }
 
 export function Administration({ session, onEnd, onSupport }: Props) {
   const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState('');
   const [page, setPage] = useState<'businesses' | 'usage'>('businesses');
   const report = useCallback((failure: unknown) => {
-    if (failure instanceof ApiError && failure.status === 401) onEnd('Tu sesión terminó. Vuelve a ingresar.');
+    if (failure instanceof ApiError && failure.status === 401) onEnd('sesion-vencida');
     else setError(errorMessage(failure));
   }, [onEnd]);
   const clearError = useCallback(() => setError(''), []);
 
   async function logout() {
     setLoggingOut(true);
-    try { await request('/logout', 'POST'); onEnd(''); }
+    try { await request('/logout', 'POST'); onEnd(); }
     catch (failure) { report(failure); }
     finally { setLoggingOut(false); }
   }
@@ -45,7 +45,7 @@ export function Administration({ session, onEnd, onSupport }: Props) {
   </div>;
 }
 
-export function TeamManagement({ onExpired, onSupport }: { onExpired: (message: string) => void; onSupport?: Props['onSupport'] }) {
+export function TeamManagement({ onExpired, onSupport }: { onExpired: (reason: 'sesion-vencida') => void; onSupport?: Props['onSupport'] }) {
   const scope = onSupport ? '/admin' : '/team';
   const [businesses, setBusinesses] = useState<AdminBusiness[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -60,7 +60,7 @@ export function TeamManagement({ onExpired, onSupport }: { onExpired: (message: 
 
   const report = useCallback((failure: unknown) => {
     if (wasAborted(failure)) return;
-    if (failure instanceof ApiError && failure.status === 401) onExpired('Tu sesión terminó. Vuelve a ingresar.');
+    if (failure instanceof ApiError && failure.status === 401) onExpired('sesion-vencida');
     else setError(errorMessage(failure));
   }, [onExpired]);
 

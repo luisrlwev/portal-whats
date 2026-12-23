@@ -5,7 +5,7 @@ import { AccountError, requireOwner } from './accounts.ts';
 import { agendaDayAppointments, agendaLocalTime, agendaSettings } from './agenda.ts';
 import type { Database, Queries } from './database.ts';
 import { objectFields } from './types.ts';
-import { portalLoginPath } from '../site.ts';
+import { portalDashboardPath } from '../site.ts';
 
 export const agendaDigestSchema = `
   CREATE TABLE IF NOT EXISTS @agenda_digest_settings (
@@ -110,7 +110,7 @@ export function agendaDigests(db: Database, origin: string) {
         VALUES (?, ?, ?, 'sending', ?, ?) ON CONFLICT (business_id, local_date) DO UPDATE
         SET status = 'sending', reason = NULL, attempted_at = excluded.attempted_at, attempts = excluded.attempts`,
       businessId, date, id, at, attempt);
-      const values = [...await details(tx, businessId, date, timeZone), `${origin}${portalLoginPath}`];
+      const values = [...await details(tx, businessId, date, timeZone), `${origin}${portalDashboardPath}`];
       return { id, recipient: settings.recipient, templateName: settings.templateName, language: settings.language, values, attempt };
     });
   }

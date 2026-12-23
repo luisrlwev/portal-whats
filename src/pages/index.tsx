@@ -8,7 +8,7 @@ import { demoWhatsAppNumber } from '../demo-request.ts';
 import { PrivacyLinks } from '../components/PrivacyPage.tsx';
 import { SiteLogo } from '../components/SiteLogo.tsx';
 import { getPrivacyAvailability } from '../server/privacy.ts';
-import { agencyDemoWhatsApp, agencyEmail, agencyName, appointmentGuidePath, portalLoginPath, siteName, siteOrigin } from '../site.ts';
+import { agencyDemoWhatsApp, agencyEmail, agencyName, appointmentGuidePath, portalDashboardPath, portalLoginPath, siteName, siteOrigin } from '../site.ts';
 
 interface LandingProps { privacyAvailable: boolean; demoNumber: string | null }
 
@@ -242,7 +242,7 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
         <div><SiteLogo className="landing-brand" /><p>Un servicio de {agencyName}.</p><a className="landing-contact" href={`mailto:${agencyEmail}`}>{agencyEmail}</a></div>
         <div className="landing-footer-links">
           <a href="#precios">Precios</a>
-          <a href={portalLoginPath}>Acceso a clientes</a>
+          <a href={portalDashboardPath}>Acceso a clientes</a>
           <PrivacyLinks privacyAvailable={privacyAvailable} />
         </div>
       </div>
