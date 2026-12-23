@@ -7,7 +7,7 @@ import { Inbox } from '../components/Inbox.tsx';
 import { SiteLogo } from '../components/SiteLogo.tsx';
 import { demoScenarios } from '../demo-scenarios.ts';
 import type { DemoScenario } from '../demo-scenarios.ts';
-import { portalLoginPath, siteName } from '../site.ts';
+import { portalLoginPath, siteName, siteOrigin } from '../site.ts';
 
 const steps = [
   { title: 'Explora la bandeja', label: 'Bandeja', instruction: 'Abre una conversación. En Piden atención verás los contactos que solicitaron hablar con una persona.' },
@@ -20,7 +20,11 @@ export default function GuidedDemoPage() {
   const [revision, setRevision] = useState(0);
 
   return <>
-    <Head><title>{`Demo guiada | ${siteName}`}</title><meta name="description" content="Prueba la bandeja, la atención manual y el chat del asistente con negocios ficticios." /></Head>
+    <Head>
+      <title>{`Demo del asistente y la bandeja de WhatsApp | ${siteName}`}</title>
+      <meta name="description" content="Explora la bandeja de WhatsApp, prueba las respuestas del asistente y practica la atención en equipo con datos ficticios y sin registro." />
+      <link rel="canonical" href={`${siteOrigin}/demo`} />
+    </Head>
     <DemoWorkspace key={`${scenario.id}-${revision}`} scenario={scenario}
       onChoose={setScenario} onReset={() => setRevision(value => value + 1)} />
   </>;

@@ -8,7 +8,7 @@ import { demoWhatsAppNumber } from '../demo-request.ts';
 import { PrivacyLinks } from '../components/PrivacyPage.tsx';
 import { SiteLogo } from '../components/SiteLogo.tsx';
 import { getPrivacyAvailability } from '../server/privacy.ts';
-import { agencyDemoWhatsApp, agencyEmail, agencyName, portalLoginPath, siteName, siteOrigin } from '../site.ts';
+import { agencyDemoWhatsApp, agencyEmail, agencyName, appointmentGuidePath, portalLoginPath, siteName, siteOrigin } from '../site.ts';
 
 interface LandingProps { privacyAvailable: boolean; demoNumber: string | null }
 
@@ -19,8 +19,10 @@ export const getStaticProps: GetStaticProps<LandingProps> = async context => {
 };
 
 const cover = '/citas-por-whats-portada.webp';
-const pageTitle = 'Agenda de citas por WhatsApp para negocios | Citas por Whats';
-const description = 'Confirma citas por WhatsApp mientras atiendes. Tu asistente responde dudas, ofrece horarios libres y registra las reservas en tu agenda. Prueba la demo sin registro.';
+const pageTitle = `Citas por WhatsApp para negocios | ${siteName}`;
+const description = 'Agenda y confirma citas por WhatsApp con IA. Ofrece horarios disponibles, registra reservas y atiende en equipo. Prueba la demo sin registro.';
+const homeUrl = `${siteOrigin}/`;
+const websiteData = { '@context': 'https://schema.org', '@type': 'WebSite', name: siteName, url: homeUrl, inLanguage: 'es-MX' };
 const times = ['10:30 a. m.', '12:00 p. m.'];
 
 const features = [
@@ -100,10 +102,10 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
       <title>{pageTitle}</title>
       <meta name="description" content={description} />
       <meta name="theme-color" content="#f8f7ef" />
-      <link rel="canonical" href={`${siteOrigin}/`} />
+      <link rel="canonical" href={homeUrl} />
       <meta property="og:type" content="website" />
       <meta property="og:locale" content="es_MX" />
-      <meta property="og:url" content={`${siteOrigin}/`} />
+      <meta property="og:url" content={homeUrl} />
       <meta property="og:site_name" content={siteName} />
       <meta property="og:title" content={pageTitle} />
       <meta property="og:description" content={description} />
@@ -112,6 +114,7 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
       <meta property="og:image:height" content="1250" />
       <meta property="og:image:alt" content="Dueña de un negocio revisando su celular en el mostrador" />
       <meta name="twitter:card" content="summary_large_image" />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteData).replace(/</g, '\\u003c') }} />
     </Head>
 
     <a href="#inicio" className="landing-skip">Ir al contenido</a>
@@ -162,12 +165,13 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
 
       <section className="landing-container landing-flow" id="como-funciona" aria-labelledby="landing-flow-title">
         <div data-reveal="rise">
-          <h2 id="landing-flow-title">Del mensaje a la cita confirmada.</h2>
+          <h2 id="landing-flow-title">Cómo se agenda una cita por WhatsApp</h2>
           <ol className="landing-steps">
             <li><div><h3>Tu cliente escribe</h3><p>Pide una cita por mensaje o con una nota de voz.</p></div></li>
             <li><div><h3>El asistente revisa tu agenda</h3><p>Consulta los espacios libres y los ofrece en la conversación.</p></div></li>
             <li><div><h3>La reserva queda registrada</h3><p>Cuando tu cliente elige, el portal guarda la cita y confirma por WhatsApp.</p></div></li>
           </ol>
+          <Link className="landing-text-link landing-guide-link" href={appointmentGuidePath}>Guía para organizar las citas de tu negocio <span aria-hidden="true">↗</span></Link>
         </div>
         <BookingExample />
       </section>

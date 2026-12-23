@@ -2,6 +2,7 @@ export const siteName = 'Citas por Whats';
 export const siteOrigin = 'https://citasporwhats.com';
 export const originalPortalOrigin = 'https://portal-whats.vercel.app';
 export const portalLoginPath = '/login';
+export const appointmentGuidePath = '/guia-agendar-citas-por-whatsapp';
 export const termsOfServicePath = '/condiciones-del-servicio';
 export const agencyName = 'Hago Páginas Web';
 export const agencyEmail = 'hola@hagopaginasweb.com';

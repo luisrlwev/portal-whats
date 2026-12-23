@@ -4,6 +4,14 @@ const development = process.env.NODE_ENV === 'development';
 const config = {
   poweredByHeader: false,
   experimental: { cpus: 2 },
+  async redirects() {
+    return ['/', '/demo', '/guia-agendar-citas-por-whatsapp'].map(path => ({
+      source: path,
+      has: [{ type: 'host', value: 'portal-whats\\.vercel\\.app' }],
+      destination: `https://citasporwhats.com${path}`,
+      permanent: true,
+    }));
+  },
   async headers() {
     const script = development ? "'self' 'unsafe-eval'" : "'self'";
     const style = development ? "'self' 'unsafe-inline'" : "'self'";

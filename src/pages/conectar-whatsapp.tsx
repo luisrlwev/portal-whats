@@ -118,7 +118,7 @@ export default function ConnectWhatsApp() {
   }
 
   const canRetry = connection && !connection.subscribed && (connection.status === 'pending' || connection.status === 'expiring');
-  return <><Head><title>{`Conexión de WhatsApp | ${siteName}`}</title></Head>
+  return <><Head><title>{`Conexión de WhatsApp | ${siteName}`}</title><meta name="robots" content="noindex" /></Head>
     <main className="invitation-shell"><section className="login-card">
       <h1>Conexión de WhatsApp</h1>
       <div className="invitation-result">

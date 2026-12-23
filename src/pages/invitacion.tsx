@@ -35,7 +35,7 @@ export default function InvitationPage({ privacyAvailable }: { privacyAvailable:
     finally { setBusy(false); }
   }
 
-  return <><Head><title>{`Activar acceso | ${siteName}`}</title></Head>
+  return <><Head><title>{`Activar acceso | ${siteName}`}</title><meta name="robots" content="noindex" /></Head>
     <main className="invitation-shell"><section className="login-card">
       <h1>Activa tu acceso</h1>
       {done ? <div className="invitation-result"><p role="status">Tu contraseña quedó guardada. Entra con el correo de la invitación.</p><a href={portalLoginPath}>Ir a iniciar sesión</a></div> :
