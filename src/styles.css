@@ -176,6 +176,10 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .admin-member-email, .admin-member-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; overflow-wrap: anywhere; }
 .admin-member-edit { flex: 1 0 100%; display: grid; gap: .55rem; padding: .8rem; border-radius: 10px; background: var(--paper); }
 .branding-settings { max-width: 540px; }
+.owner-account { display: grid; gap: 1rem; max-width: 540px; }
+.owner-account fieldset { display: grid; gap: .9rem; min-width: 0; margin: 0; border: 0; padding: 0; }
+.owner-account input[readonly] { background: var(--paper); }
+.owner-account p { color: var(--muted); }
 .branding-settings fieldset { min-width: 0; display: grid; gap: 1.15rem; border: 0; margin: 0; padding: 0; }
 .branding-color, .branding-actions { display: flex; align-items: flex-end; flex-wrap: wrap; gap: .65rem 1rem; }
 .branding-color input { width: 4.5rem; height: 2.55rem; padding: .25rem; }

@@ -159,6 +159,13 @@ export async function openStore(config: PortalConfig) {
         await exec('ALTER TABLE @account_sessions ADD COLUMN admin_mfa_verified INTEGER NOT NULL DEFAULT 0 CHECK (admin_mfa_verified IN (0, 1))');
         await run("INSERT INTO @portal_migrations VALUES ('admin-mfa-v1')");
       }
+      if (!await get("SELECT id FROM @portal_migrations WHERE id = 'owner-profile-v1'")) {
+        await exec(`
+          ALTER TABLE @accounts ADD COLUMN profile_name TEXT NOT NULL DEFAULT '';
+          ALTER TABLE @accounts ADD COLUMN password_changed INTEGER NOT NULL DEFAULT 0 CHECK (password_changed IN (0, 1));
+        `);
+        await run("INSERT INTO @portal_migrations VALUES ('owner-profile-v1')");
+      }
       for (const business of config.businesses) {
         if (await get('SELECT 1 FROM @deleted_seed_businesses WHERE id = ?', business.id)) continue;
         const slot = business.id.toUpperCase();
@@ -177,12 +184,16 @@ export async function openStore(config: PortalConfig) {
         await run('INSERT INTO @knowledge VALUES (?, ?, 1) ON CONFLICT (business_id) DO NOTHING', business.id, JSON.stringify(blankKnowledge()));
         if (await get('SELECT 1 FROM @retired_legacy_accounts WHERE business_id = ?', business.id)) continue;
         const accountId = `legacy:${business.id}`;
-        const user = await get<{ email: string; password_hash: string }>('SELECT email, password_hash FROM @accounts WHERE id = ?', accountId);
+        const user = await get<{ email: string; password_hash: string; password_changed: number }>(
+          'SELECT email, password_hash, password_changed FROM @accounts WHERE id = ?', accountId);
         // The demo and integration tests can supply an initial account directly.
-        if (!user || (!postgres && (user.email !== business.email || !verifyPassword(business.password, user.password_hash)))) {
+        const resetSeed = user && !postgres && (user.email !== business.email ||
+          (!user.password_changed && !verifyPassword(business.password, user.password_hash)));
+        if (!user || resetSeed) {
+          const hash = user?.password_changed ? user.password_hash : passwordHash(business.password);
           await run(`INSERT INTO @accounts (id,business_id,email,password_hash,role) VALUES (?,?,?,?,'member')
             ON CONFLICT(id) DO UPDATE SET email=excluded.email, password_hash=excluded.password_hash`,
-          accountId, business.id, business.email, passwordHash(business.password));
+          accountId, business.id, business.email, hash);
           await run('DELETE FROM @account_sessions WHERE account_id = ?', accountId);
         }
         if (!user) await run('INSERT INTO @business_owners (business_id, account_id) VALUES (?, ?) ON CONFLICT (business_id) DO NOTHING', business.id, accountId);

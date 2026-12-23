@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { mkdirSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { dirname } from 'node:path';
-import { assistantContextLimit, assistantContextMessageLimit, assistantQuestionLimit, knowledgeAddressLimit, knowledgeBusinessNameLimit, knowledgeFields, knowledgeMapsUrlLimit } from '../types.ts';
+import { accountNameLimit, assistantContextLimit, assistantContextMessageLimit, assistantQuestionLimit, knowledgeAddressLimit, knowledgeBusinessNameLimit, knowledgeFields, knowledgeMapsUrlLimit, passwordMaxLength, passwordMinLength } from '../types.ts';
 import type { AssistantMessage } from '../types.ts';
 import { brandingLogoDimensions, brandingLogoUploadMaxBytes, hasLogoImageHeader } from '../branding-logo.ts';
 import { objectFields } from './types.ts';
@@ -320,7 +320,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         const email = normalizeEmail(input.email);
         if (email) await rateLimit(res, loginAccountAttemptKey(email), loginAccountAttemptLimit);
         const password = typeof input.password === 'string' ? input.password : '';
-        const account = email && password.length <= 256 && await store.accounts.authenticate(email, password);
+        const account = email && password.length <= passwordMaxLength && await store.accounts.authenticate(email, password);
         if (!account) throw new HttpError(401, 'Correo o contraseña incorrectos.');
         const code = input.code === undefined ? undefined : typeof input.code === 'string' ? input.code : '';
         const sessionToken = await store.accounts.startSession(account, token, code);
@@ -338,7 +338,9 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         const input = objectFields(parseJson(await rawBody(req, 4000)));
         const { token: invitation, password } = input;
         if (typeof invitation !== 'string' || !/^[a-f0-9]{64}$/.test(invitation)) throw new HttpError(404, 'La invitación es inválida, ya se usó o venció.');
-        if (typeof password !== 'string' || password.length < 16 || password.length > 256) throw new HttpError(400, 'Usa una contraseña de entre 16 y 256 caracteres.');
+        if (typeof password !== 'string' || password.length < passwordMinLength || password.length > passwordMaxLength) {
+          throw new HttpError(400, `Usa una contraseña de entre ${passwordMinLength} y ${passwordMaxLength} caracteres.`);
+        }
         if (!await store.accounts.activate(invitation, password)) throw new HttpError(404, 'La invitación es inválida, ya se usó o venció.');
         return json(res, { ok: true });
       }
@@ -346,6 +348,35 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
       const account = await store.accounts.session(token);
       if (!account) throw new HttpError(401, 'Inicia sesión para continuar.');
       let businessId = account.business_id;
+
+      if (pathname === '/api/account/profile' || pathname === '/api/account/password') {
+        if (config.demo || account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede gestionar su cuenta.');
+        const actor = { id: account.id, businessId: account.business_id };
+        if (pathname === '/api/account/profile') {
+          if (method === 'GET') {
+            const profile = await store.accounts.ownerProfile(actor.id);
+            if (!profile) throw new HttpError(401, 'Inicia sesión para continuar.');
+            return json(res, profile);
+          }
+          if (method === 'PUT') {
+            const { name } = objectFields(parseJson(await rawBody(req, 1000)));
+            return json(res, await store.accounts.saveOwnerProfile(actor, token, field(name, accountNameLimit, true)));
+          }
+        } else if (method === 'POST') {
+          const { currentPassword, newPassword } = objectFields(parseJson(await rawBody(req, 4000)));
+          if (typeof currentPassword !== 'string' || !currentPassword || currentPassword.length > passwordMaxLength) {
+            throw new HttpError(400, 'Introduce tu contraseña actual.');
+          }
+          if (typeof newPassword !== 'string' || newPassword.length < passwordMinLength || newPassword.length > passwordMaxLength) {
+            throw new HttpError(400, `Usa una contraseña nueva de entre ${passwordMinLength} y ${passwordMaxLength} caracteres.`);
+          }
+          await rateLimit(res, `password-change:${actor.id}`, loginAccountAttemptLimit);
+          await store.accounts.changeOwnerPassword(actor, token, currentPassword, newPassword);
+          setCookie(res, '', 0);
+          return json(res, { ok: true });
+        }
+        throw new HttpError(405, 'Método no permitido.');
+      }
 
       const isAdminRoute = pathname.startsWith('/api/admin/');
       const isTeamRoute = pathname.startsWith('/api/team/');

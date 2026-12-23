@@ -15,6 +15,10 @@ export type KnowledgeContent = Record<KnowledgeField, string> & {
 export interface Knowledge { content: KnowledgeContent; version: number }
 
 export type BusinessRole = 'owner' | 'collaborator';
+export const accountNameLimit = 120;
+export const passwordMinLength = 16;
+export const passwordMaxLength = 256;
+export interface OwnerProfile { name: string; email: string }
 export interface WhatsAppStatus {
   status: 'disconnected' | 'pending' | 'connected' | 'expiring' | 'expired' | 'reauthorize';
   displayPhone: string;

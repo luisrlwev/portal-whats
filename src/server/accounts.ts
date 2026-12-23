@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
-import type { AdminBusiness, AdminMember } from '../types.ts';
+import type { AdminBusiness, AdminMember, OwnerProfile } from '../types.ts';
 import type { Database, Queries } from './database.ts';
 import { createAdminMfaSecret, verifyAdminMfaCode } from './admin-mfa.ts';
 
@@ -129,7 +129,42 @@ export function accountStore(db: Database, initialKnowledge: string, adminMfaKey
     return account;
   }
 
+  async function ownerAccount(tx: Queries, actor: Owner, sessionToken: string) {
+    await requireOwner(tx, actor);
+    const account = await tx.get<OwnerProfile & { password_hash: string }>(`
+      SELECT a.profile_name AS name, a.email, a.password_hash FROM @accounts a
+      JOIN @account_sessions s ON s.account_id = a.id
+      WHERE a.id = ? AND a.business_id = ? AND a.role = 'member' AND a.password_hash IS NOT NULL
+        AND s.token_hash = ? AND s.expires_at > ?`, actor.id, actor.businessId, tokenHash(sessionToken), Date.now());
+    if (!account) throw new AccountError(401, 'Inicia sesión para continuar.');
+    return account;
+  }
+
   return {
+    ownerProfile(accountId: string) {
+      return db.get<OwnerProfile>('SELECT profile_name AS name, email FROM @accounts WHERE id = ?', accountId);
+    },
+    saveOwnerProfile(actor: Owner, sessionToken: string, name: string) {
+      return db.transaction(async tx => {
+        const account = await ownerAccount(tx, actor, sessionToken);
+        await tx.run('UPDATE @accounts SET profile_name = ? WHERE id = ?', name, actor.id);
+        return { name, email: account.email };
+      });
+    },
+    changeOwnerPassword(actor: Owner, sessionToken: string, currentPassword: string, newPassword: string) {
+      return db.transaction(async tx => {
+        const account = await ownerAccount(tx, actor, sessionToken);
+        if (!verifyPassword(currentPassword, account.password_hash)) throw new AccountError(400, 'La contraseña actual es incorrecta.');
+        if (currentPassword === newPassword) throw new AccountError(400, 'Elige una contraseña diferente de la actual.');
+        const hash = passwordHash(newPassword);
+        await tx.run('UPDATE @accounts SET password_hash = ?, password_changed = 1 WHERE id = ?', hash, actor.id);
+        await tx.run('DELETE FROM @account_sessions WHERE account_id = ?', actor.id);
+        if (actor.id === `legacy:${actor.businessId}`) {
+          await tx.run('UPDATE @users SET password_hash = ? WHERE business_id = ?', hash, actor.businessId);
+          await tx.run('DELETE FROM @sessions WHERE business_id = ?', actor.businessId);
+        }
+      });
+    },
     async authenticate(email: string, password: string) {
       const account = await findByEmail(db, email);
       const valid = verifyPassword(password, account?.password_hash ?? dummyHash);

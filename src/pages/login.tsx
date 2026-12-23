@@ -12,6 +12,7 @@ import { AssistantPanel } from '../components/AssistantPanel.tsx';
 import { PrivacyLinks } from '../components/PrivacyPage.tsx';
 import { SiteLogo } from '../components/SiteLogo.tsx';
 import { Onboarding } from '../components/Onboarding.tsx';
+import { OwnerAccount } from '../components/OwnerAccount.tsx';
 import type { OnboardingTarget } from '../components/Onboarding.tsx';
 import { whatsAppWarnings } from '../components/WhatsAppConnectionStatus.tsx';
 import { getPrivacyAvailability } from '../server/privacy.ts';
@@ -39,8 +40,10 @@ const demoAccounts = [
   demoClinic,
 ];
 
+type LoginNotice = { message: string; success?: boolean };
+
 function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
-  demo: boolean; notice: string; privacyAvailable: boolean; onAttempt: () => void; onLogin: (session: PortalSession) => void;
+  demo: boolean; notice?: LoginNotice; privacyAvailable: boolean; onAttempt: () => void; onLogin: (session: PortalSession) => void;
 }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -97,7 +100,8 @@ function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
           setRequiresSecondFactor(false);
           setError('');
         }}>Volver al inicio de sesión</button>}
-        {(error || notice) && <p className="error" role="alert">{error || notice}</p>}
+        {(error || (notice && !notice.success)) && <p className="error" role="alert">{error || notice?.message}</p>}
+        {notice?.success && <p role="status">{notice.message}</p>}
       </form>
       <div className="login-demo-link">
         <a href="/demo" className="secondary">Probar demo guiada</a>
@@ -111,12 +115,12 @@ function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
   </main>;
 }
 
-type WorkspacePage = 'inbox' | 'knowledge' | 'team' | 'branding' | 'agenda' | 'setup';
+type WorkspacePage = 'inbox' | 'knowledge' | 'team' | 'branding' | 'agenda' | 'setup' | 'account';
 const workspaceTitles: Record<WorkspacePage, string> = {
-  inbox: 'Conversaciones', knowledge: 'Base de conocimiento', team: 'Equipo', branding: 'Personalización', agenda: 'Agenda', setup: 'Configuración inicial',
+  inbox: 'Conversaciones', knowledge: 'Base de conocimiento', team: 'Equipo', branding: 'Personalización', agenda: 'Agenda', setup: 'Configuración inicial', account: 'Mi cuenta',
 };
 
-function Workspace({ session, onEnd, onSupportEnd }: { session: Session | SupportAccess; onEnd: (message: string) => void; onSupportEnd: () => void }) {
+function Workspace({ session, onEnd, onSupportEnd }: { session: Session | SupportAccess; onEnd: (message: string, success?: boolean) => void; onSupportEnd: () => void }) {
   const owner = 'businessRole' in session && session.businessRole === 'owner';
   const canSetUp = owner && !session.demo;
   const [page, setPage] = useState<WorkspacePage>(() => canSetUp &&
@@ -246,6 +250,7 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
         {owner && <button type="button" aria-current={page === 'team' ? 'page' : undefined} onClick={() => navigate('team')}>Equipo</button>}
         {owner && <button type="button" aria-current={page === 'branding' ? 'page' : undefined} onClick={() => navigate('branding')}>Personalización</button>}
         {owner && !session.demo && <a className="sidebar-link" href="/conectar-whatsapp">Conexión de WhatsApp</a>}
+        {owner && !session.demo && <button type="button" aria-current={page === 'account' ? 'page' : undefined} onClick={() => navigate('account')}>Mi cuenta</button>}
       </nav>
       <div className="sidebar-footer"><span>{session.email}</span><button type="button" disabled={loggingOut} onClick={() => void logout()}>{support ? 'Volver a administración' : 'Cerrar sesión'}</button></div>
     </aside>
@@ -268,6 +273,8 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
       {showKnowledge && owner && <AssistantPanel visible={page === 'knowledge' && setupTarget !== 'knowledge'} quota={assistantQuota} onEnabled={setAssistantEnabled} report={report} clearError={clearError} />}
       {showKnowledge && <KnowledgeEditor visible={page === 'knowledge' && setupTarget !== 'preview'} scope={scope} mode={support ? 'read' : owner ? 'edit' : 'append'} report={report} clearError={clearError} />}
       {page === 'team' && owner && <TeamManagement onExpired={onEnd} />}
+      {page === 'account' && owner && !session.demo && <OwnerAccount report={report} clearError={clearError}
+        onPasswordChanged={() => onEnd('Contraseña actualizada. Inicia sesión con la nueva.', true)} />}
       {page === 'agenda' && !support && <Agenda owner={owner} initialView={setupTarget === 'agenda' ? 'settings' : 'calendar'} report={report} clearError={clearError} />}
       {page === 'branding' && owner && (branding ? <BrandingSettings branding={branding} onSave={setBranding} report={report} clearError={clearError} /> :
         loadingBranding ? <p role="status">Cargando personalización…</p> :
@@ -280,11 +287,15 @@ export default function PortalLogin({ privacyAvailable }: { privacyAvailable: bo
   const [demo, setDemo] = useState(false);
   const [session, setSession] = useState<PortalSession | null>(null);
   const [support, setSupport] = useState<SupportAccess | null>(null);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<LoginNotice>();
   const initialSession = useRef<AbortController | null>(null);
 
   const endSupport = useCallback(() => setSupport(null), []);
-  const endSession = useCallback((message: string) => { setSupport(null); setSession(null); setNotice(message); }, []);
+  const endSession = useCallback((message: string, success = false) => {
+    setSupport(null);
+    setSession(null);
+    setNotice(message ? { message, success } : undefined);
+  }, []);
   useEffect(() => {
     const mode = new AbortController();
     const sessionCheck = new AbortController();
@@ -297,7 +308,7 @@ export default function PortalLogin({ privacyAvailable }: { privacyAvailable: bo
       if (!sessionCheck.signal.aborted) setSession(value);
     }).catch(error => {
       if (!sessionCheck.signal.aborted && !wasAborted(error) && !(error instanceof ApiError && error.status === 401)) {
-        setNotice(errorMessage(error));
+        setNotice({ message: errorMessage(error) });
       }
     });
     return () => { mode.abort(); sessionCheck.abort(); };
@@ -308,6 +319,6 @@ export default function PortalLogin({ privacyAvailable }: { privacyAvailable: bo
     {workspace ? <Workspace key={support?.id ?? workspace.email} session={workspace} onEnd={endSession} onSupportEnd={endSupport} /> :
       session && 'role' in session ? <Administration key={session.email} session={session} onEnd={endSession} onSupport={setSupport} /> :
       <Login demo={demo} notice={notice} privacyAvailable={privacyAvailable}
-        onAttempt={() => { initialSession.current?.abort(); setNotice(''); }} onLogin={setSession} />}
+        onAttempt={() => { initialSession.current?.abort(); setNotice(undefined); }} onLogin={setSession} />}
   </>;
 }
