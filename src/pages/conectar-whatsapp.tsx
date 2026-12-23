@@ -10,42 +10,80 @@ import { portalDashboardPath, portalOnboardingHash, siteName } from '../site.ts'
 interface Connection extends WhatsAppStatus {
   sdk: FacebookConfig | null;
 }
-type Phase = 'preparing' | 'authorizing' | 'finishing';
+type Phase = 'authorizing' | 'finishing';
 const path = '/whatsapp/connection';
 const metaOrigins = new Set(['https://www.facebook.com', 'https://web.facebook.com', 'https://business.facebook.com', 'https://m.facebook.com']);
-const phaseLabels: Record<Phase, string> = { preparing: 'Preparando Meta…', authorizing: 'Esperando a Meta…', finishing: 'Guardando conexión…' };
+const phaseLabels: Record<Phase, string> = { authorizing: 'Esperando autorización de Meta…', finishing: 'Guardando conexión…' };
 
 export default function ConnectWhatsApp() {
   const [connection, setConnection] = useState<Connection | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [checking, setChecking] = useState(true);
+  const [statusError, setStatusError] = useState('');
+  const [statusRetry, setStatusRetry] = useState(0);
   const [fromOnboarding, setFromOnboarding] = useState(false);
   const [phase, setPhase] = useState<Phase | null>(null);
   const [error, setError] = useState('');
-  const [prepared, setPrepared] = useState<{ sdk: Awaited<ReturnType<typeof loadFacebook>>; attempt: string; reconnect: boolean } | null>(null);
+  const [facebook, setFacebook] = useState<Awaited<ReturnType<typeof loadFacebook>> | null>();
+  const [sdkError, setSdkError] = useState('');
+  const [sdkRetry, setSdkRetry] = useState(0);
   const cleanup = useRef<(() => void) | null>(null);
+  const finishing = phase === 'finishing';
+  const { appId, configurationId, graphVersion } = connection?.sdk ?? {};
 
   useEffect(() => {
     setFromOnboarding(window.location.hash === portalOnboardingHash);
-    const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
-    request<Connection>(path, 'GET', undefined, signal).then(setConnection).catch(failure => {
-      if (!wasAborted(failure)) setError(errorMessage(failure));
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => { controller.abort(); cleanup.current?.(); };
+    return () => cleanup.current?.();
   }, []);
 
-  async function prepare() {
-    if (!connection?.sdk || phase) return;
-    setPhase('preparing');
-    setError('');
-    try {
-      const sdk = await loadFacebook(connection.sdk);
-      const reconnect = connection.status !== 'disconnected';
-      const { attempt } = await request<{ attempt: string }>(`${path}/start`, 'POST', { reconnect }, AbortSignal.timeout(20_000));
-      setPrepared({ sdk, attempt, reconnect });
-    } catch (failure) { setError(errorMessage(failure)); }
-    finally { setPhase(null); }
-  }
+  useEffect(() => {
+    if (finishing) return;
+    const controller = new AbortController();
+    let pending = false;
+
+    async function refresh() {
+      if (pending || document.visibilityState !== 'visible') return;
+      pending = true;
+      setChecking(true);
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
+      try {
+        const current = await request<Connection>(path, 'GET', undefined, signal);
+        if (controller.signal.aborted) return;
+        setConnection(current);
+        setStatusError('');
+      } catch (failure) {
+        if (!controller.signal.aborted) setStatusError(errorMessage(failure));
+      } finally {
+        pending = false;
+        if (!controller.signal.aborted) setChecking(false);
+      }
+    }
+
+    void refresh();
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('pageshow', refresh);
+    return () => {
+      controller.abort();
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('pageshow', refresh);
+    };
+  }, [finishing, statusRetry]);
+
+  useEffect(() => {
+    if (!appId || !configurationId || !graphVersion) return;
+    const controller = new AbortController();
+    setFacebook(undefined);
+    setSdkError('');
+    void loadFacebook({ appId, configurationId, graphVersion }).then(sdk => {
+      if (!controller.signal.aborted) setFacebook(sdk);
+    }).catch(failure => {
+      if (controller.signal.aborted) return;
+      setFacebook(null);
+      setSdkError(errorMessage(failure));
+    });
+    return () => controller.abort();
+  }, [appId, configurationId, graphVersion, sdkRetry]);
 
   async function complete(step: 'finish' | 'retry', input?: Record<string, string>) {
     setPhase('finishing');
@@ -55,36 +93,39 @@ export default function ConnectWhatsApp() {
       setConnection(current => current && { ...current, ...result });
     } catch (failure) {
       setError(errorMessage(failure));
-      // The encrypted authorization can already be saved if only webhook subscription failed.
-      const current = await request<Connection>(path, 'GET', undefined, AbortSignal.timeout(12_000)).catch(() => null);
-      if (current) setConnection(current);
     } finally { setPhase(null); }
   }
 
   function cancel() {
     cleanup.current?.();
-    setPrepared(null);
     setPhase(null);
     setError('');
   }
 
   function launch() {
-    if (!prepared || !connection?.sdk || phase) return;
+    if (!facebook || !configurationId || !connection || phase || cleanup.current) return;
+    const reconnect = connection.status !== 'disconnected';
     setPhase('authorizing');
     setError('');
+    const start = new AbortController();
+    let attempt: string | undefined;
     let code: string | undefined;
     let asset: { wabaId: string; phoneId: string } | undefined;
     let timer = window.setTimeout(() => end('La ventana de conexión venció. Inicia de nuevo.'), 30 * 60 * 1000);
-    const stop = () => { window.clearTimeout(timer); window.removeEventListener('message', receive); cleanup.current = null; };
+    const stop = () => {
+      start.abort();
+      window.clearTimeout(timer);
+      window.removeEventListener('message', receive);
+      cleanup.current = null;
+    };
     function end(message: string) {
       cancel();
       setError(message);
     }
     function finish() {
-      if (!code || !asset || !prepared) return;
+      if (!code || !asset || !attempt) return;
       stop();
-      setPrepared(null);
-      void complete('finish', { attempt: prepared.attempt, code, ...asset });
+      void complete('finish', { attempt, code, ...asset });
     }
     function receive(event: MessageEvent) {
       if (!metaOrigins.has(event.origin)) return;
@@ -92,7 +133,7 @@ export default function ConnectWhatsApp() {
       try { message = typeof event.data === 'string' ? JSON.parse(event.data) : event.data; }
       catch { return; }
       if (message?.type !== 'WA_EMBEDDED_SIGNUP') return;
-      if (message.event === 'FINISH' && !prepared?.reconnect) return end('Selecciona en Meta la opción para conectar el número que ya usas en WhatsApp Business.');
+      if (message.event === 'FINISH' && !reconnect) return end('Selecciona en Meta la opción para conectar el número que ya usas en WhatsApp Business.');
       if (message.event === 'CANCEL' || message.event === 'ERROR') return end('La conexión no se completó en Meta.');
       if (message.event !== 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING' && message.event !== 'FINISH') return;
       const data = message.data;
@@ -105,15 +146,26 @@ export default function ConnectWhatsApp() {
     }
     cleanup.current = stop;
     window.addEventListener('message', receive);
+    // Launch Meta from the tap. The server attempt can be created while the popup is open.
+    const signal = AbortSignal.any([start.signal, AbortSignal.timeout(20_000)]);
+    void request<{ attempt: string }>(`${path}/start`, 'POST', { reconnect }, signal).then(result => {
+      if (cleanup.current !== stop) return;
+      attempt = result.attempt;
+      finish();
+    }).catch(failure => {
+      if (cleanup.current !== stop || wasAborted(failure)) return;
+      end(errorMessage(failure));
+      setStatusRetry(value => value + 1);
+    });
     try {
-      prepared.sdk.login(result => {
+      facebook.login(result => {
         if (cleanup.current !== stop) return;
         code = result?.authResponse?.code;
-        if (!code) return end('Meta no devolvió la autorización. Si se abrió la ventana, vuelve a intentarlo y pulsa Finalizar.');
+        if (!code) return end('Si Meta no se abrió, permite las ventanas emergentes de este sitio. Si se abrió, vuelve a intentarlo y pulsa Finalizar en Meta.');
         window.clearTimeout(timer);
-        timer = window.setTimeout(() => end('Meta autorizó el intento, pero faltan los datos del número. Vuelve a abrir Meta y elige el número que ya usas en WhatsApp Business.'), 18_000);
+        timer = window.setTimeout(() => end('Meta no devolvió los datos del número. Vuelve a abrir Meta y elige el número que ya usas en WhatsApp Business.'), 60_000);
         finish();
-      }, { config_id: connection.sdk.configurationId, response_type: 'code', override_default_response_type: true, extras: { version: 'v5' } });
+      }, { config_id: configurationId, response_type: 'code', override_default_response_type: true, extras: { version: 'v5' } });
     } catch { end('No se pudo abrir la ventana de Meta.'); }
   }
 
@@ -122,24 +174,38 @@ export default function ConnectWhatsApp() {
     <main className="invitation-shell"><section className="login-card">
       <h1>Conexión de WhatsApp</h1>
       <div className="invitation-result">
-        {loading && <p role="status">Consultando conexión…</p>}
+        {checking && !finishing && <p role="status">Comprobando el estado de WhatsApp…</p>}
         {connection && <WhatsAppConnectionStatus connection={connection} />}
+        {statusError && <p className="error" role="alert">{statusError}</p>}
+        {!checking && !connection && statusError && <button type="button" className="secondary" onClick={() => setStatusRetry(value => value + 1)}>
+          Consultar de nuevo
+        </button>}
         {canRetry && connection.sdk && <>
           <p>Completa la suscripción para recibir mensajes en la bandeja.</p>
-          <button type="button" className="secondary" disabled={Boolean(phase) || Boolean(prepared)} onClick={() => void complete('retry')}>
+          <button type="button" className="secondary" disabled={Boolean(phase)} onClick={() => void complete('retry')}>
             Completar conexión
           </button>
         </>}
         {connection && (connection.sdk ? <>
           {connection.status === 'disconnected' ? <>
-            <p>Vincula el número que ya usas en WhatsApp Business. Podrás seguir atendiendo desde el celular.</p>
+            <p>Abre esta página en Safari o Chrome en el mismo celular donde usas WhatsApp Business.</p>
+            <ol>
+              <li>Toca <strong>Conectar mi WhatsApp</strong> y elige en Meta el número que ya usas para tu negocio.</li>
+              <li>Cuando Meta te lo indique, abre WhatsApp Business y sigue las instrucciones del mensaje de Facebook Business.</li>
+              <li>Vuelve al navegador, termina en Meta y regresa a esta pantalla. Revisaremos la conexión automáticamente.</li>
+            </ol>
             <p>Si Meta te ofrece compartir el historial, puedes omitirlo. La bandeja mostrará los mensajes nuevos.</p>
           </> : <p>Para renovar la autorización, selecciona en Meta la misma cuenta y el mismo número. Las conversaciones de tu bandeja se conservan.</p>}
-          <button type="button" className="primary" disabled={Boolean(phase)} onClick={prepared ? launch : () => void prepare()}>
-            {phase ? phaseLabels[phase] : prepared ? 'Continuar con Meta' : connection.status === 'disconnected' ? 'Preparar conexión con Meta' : 'Reconectar este número'}
+          <button type="button" className="primary" disabled={Boolean(phase) || facebook === undefined}
+            onClick={facebook === null ? () => setSdkRetry(value => value + 1) : launch}>
+            {phase ? phaseLabels[phase] : facebook === undefined ? 'Cargando Meta…' : facebook === null ? 'Volver a cargar Meta' :
+              connection.status === 'disconnected' ? 'Conectar mi WhatsApp' : 'Reconectar este número'}
           </button>
-          {phase === 'authorizing' && <p role="status">Completa los pasos en la ventana de Meta. Si no apareció, revisa si tu navegador bloqueó las ventanas emergentes para este sitio.</p>}
-          {prepared && <button type="button" className="secondary" onClick={cancel}>Cancelar intento</button>}
+          {phase === 'authorizing' && <>
+            <p role="status">Mantén abierta esta pestaña. Después de confirmar en WhatsApp Business, vuelve a Meta en el navegador y pulsa Finalizar. Si Meta no se abrió, revisa si el navegador bloqueó la ventana emergente.</p>
+            <button type="button" className="secondary" onClick={cancel}>Cancelar intento</button>
+          </>}
+          {sdkError && <p className="error" role="alert">{sdkError}</p>}
         </> : <p>La agencia aún tiene que habilitar la conexión con Meta.</p>)}
         {error && <p className="error" role="alert">{error}</p>}
         <a href={fromOnboarding ? portalDashboardPath + portalOnboardingHash : portalDashboardPath}>
