@@ -67,9 +67,9 @@ function useLandingReveals() {
   return landing;
 }
 
-function DemoButton() {
-  return <a className="landing-button" href="#solicitar-demo">
-    Solicitar una demo <span aria-hidden="true">↗</span>
+function LaunchButton({ href }: { href: string }) {
+  return <a className="landing-button" href={href}>
+    Quiero la promo de lanzamiento <span aria-hidden="true">↗</span>
   </a>;
 }
 
@@ -97,6 +97,8 @@ function BookingExample() {
 
 export default function Landing({ privacyAvailable, demoNumber }: LandingProps) {
   const landing = useLandingReveals();
+  const launchMessage = `Hola, quiero hablar con alguien del equipo sobre la promoción de lanzamiento de ${siteName} y probar cómo funcionaría en mi negocio.`;
+  const launchHref = demoNumber ? `https://wa.me/${demoNumber}?text=${encodeURIComponent(launchMessage)}` : '#solicitar-demo';
   return <div className="landing" ref={landing}>
     <Head>
       <title>{pageTitle}</title>
@@ -124,7 +126,7 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
         <nav className="landing-nav" aria-label="Sitio comercial">
           <a href="#como-funciona">Cómo funciona</a>
           <a href="#funciones">Funciones</a>
-          <a href="#precios">Precios</a>
+          <a href="#lanzamiento">Promo de lanzamiento</a>
         </nav>
         <a className="landing-login" href={portalLoginPath}>Iniciar sesión <span aria-hidden="true">↗</span></a>
       </div>
@@ -134,9 +136,9 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
       <section className="landing-container landing-hero" aria-labelledby="landing-title">
         <div className="landing-hero-copy">
           <h1 id="landing-title">Agenda citas <em>por WhatsApp.</em></h1>
-          <p className="landing-lead">Cuando estás con un cliente y llega un mensaje, tu asistente responde, ofrece los horarios que tienes libres y confirma la cita en el mismo chat.</p>
+          <p className="landing-lead">Tu próxima cita puede estar en un mensaje que todavía no abres. Tu asistente responde por WhatsApp, ofrece tus horarios libres y confirma la reserva mientras atiendes.</p>
           <div className="landing-hero-actions">
-            <DemoButton />
+            <LaunchButton href={launchHref} />
             <Link className="landing-text-link" href="/demo">Probar demo sin registro <span aria-hidden="true">↗</span></Link>
           </div>
           <p className="landing-hero-note">API oficial de WhatsApp Business · Configuración inicial incluida</p>
@@ -199,30 +201,18 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
         </div>
       </section>
 
-      <section className="landing-container landing-pricing" id="precios" aria-labelledby="landing-pricing-title">
-        <h2 id="landing-pricing-title" data-reveal="rise">Cuánto cuesta</h2>
-        <div className="landing-pricing-grid" data-reveal="scale">
-          <div className="landing-plan">
-            <h3>Plan mensual</h3>
-            <p className="landing-price"><strong>$1,299</strong> <span>MXN al mes</span></p>
-            <p>Para un negocio con un número de WhatsApp.</p>
-            <ul>
-              <li>Conexión y configuración inicial incluidas</li>
-              <li>Agenda y confirmación de citas por WhatsApp</li>
-              <li>Hasta 1,000 conversaciones con IA al mes</li>
-              <li>Bandeja compartida y atención manual para tu equipo</li>
-            </ul>
+      <section className="landing-container landing-offer" id="lanzamiento" aria-labelledby="landing-launch-title">
+        <div className="landing-launch" data-reveal="scale">
+          <div className="landing-launch-copy">
+            <p className="landing-launch-label">Promoción especial de lanzamiento</p>
+            <h2 id="landing-launch-title">¿Y si tu próxima cita se agendara mientras atiendes otra?</h2>
+            <p>Pregúntanos por la oferta y te mostramos cómo se vería una reserva por WhatsApp en tu negocio, desde el primer mensaje hasta la confirmación.</p>
           </div>
-
-          <div className="landing-launch">
-            <h3>Oferta de lanzamiento</h3>
-            <p className="landing-price"><strong>$999</strong> <span>MXN al mes</span></p>
-            <p>Este precio aplica los primeros dos meses para los primeros tres negocios que contraten.</p>
-            <p className="landing-launch-terms">A partir del tercer mes, la mensualidad es de $1,299 MXN.</p>
-            <DemoButton />
+          <div className="landing-launch-actions">
+            <LaunchButton href={launchHref} />
+            {demoNumber && <a className="landing-text-link" href="#solicitar-demo">Pedir una demo para mi negocio <span aria-hidden="true">↗</span></a>}
           </div>
         </div>
-        <p className="landing-pricing-note">Los cargos de Meta por mensajes de plantilla se cobran por separado cuando apliquen.</p>
       </section>
 
       <section className="landing-container landing-faq" aria-labelledby="landing-faq-title">
@@ -241,7 +231,7 @@ export default function Landing({ privacyAvailable, demoNumber }: LandingProps) 
       <div className="landing-container landing-footer-inner">
         <div><SiteLogo className="landing-brand" /><p>Un servicio de {agencyName}.</p><a className="landing-contact" href={`mailto:${agencyEmail}`}>{agencyEmail}</a></div>
         <div className="landing-footer-links">
-          <a href="#precios">Precios</a>
+          <a href="#lanzamiento">Promo de lanzamiento</a>
           <a href={portalDashboardPath}>Acceso a clientes</a>
           <PrivacyLinks privacyAvailable={privacyAvailable} />
         </div>

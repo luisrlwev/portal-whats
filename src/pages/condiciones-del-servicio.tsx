@@ -13,7 +13,7 @@ export default function TermsOfService({ privacyAvailable }: { privacyAvailable:
       Para dudas sobre el servicio, escribe a <a className="text-link" href={`mailto:${agencyEmail}`}>{agencyEmail}</a>.</p>
 
     <h2>Qué incluye el servicio</h2>
-    <p>El portal reúne una bandeja compartida, una base de conocimiento y una agenda por negocio. El plan mensual publicado incluye la configuración inicial y
+    <p>El portal reúne una bandeja compartida, una base de conocimiento y una agenda por negocio. El plan mensual incluye la configuración inicial y
       está pensado para un negocio con un número de WhatsApp. Las funciones de mensajería requieren que el negocio autorice la conexión de su número
       en WhatsApp Business y que la integración esté disponible para su cuenta.</p>
 
@@ -28,7 +28,7 @@ export default function TermsOfService({ privacyAvailable }: { privacyAvailable:
       Si se alcanza el límite mensual de conversaciones con IA del plan, las conversaciones nuevas pasan a atención manual.</p>
 
     <h2>Precios, pago y cancelación</h2>
-    <p>Consulta el <Link href="/#precios" className="text-link">plan mensual y las promociones vigentes</Link>.
+    <p><Link href="/#lanzamiento" className="text-link">Contáctanos para consultar el plan mensual y las promociones vigentes</Link>.
       Antes de contratar, te confirmaremos el importe total, el periodo de servicio y la forma de pago.
       Los cargos de Meta por mensajes de plantilla se aplican por separado cuando correspondan.</p>
     <p>Para cancelar el servicio o solicitar la reactivación de un negocio suspendido por falta de pago, escribe al correo de contacto.
