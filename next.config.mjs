@@ -27,7 +27,9 @@ const config = {
       { key: 'X-Content-Type-Options', value: 'nosniff' },
       { key: 'Referrer-Policy', value: 'same-origin' },
       { key: 'Content-Security-Policy', value: policy },
-    ] }, { source: '/conectar-whatsapp', headers: [
+    ] }, ...['/login', '/dashboard'].map(source => ({ source, headers: [
+      { key: 'Content-Security-Policy', value: policy + "; manifest-src 'self'; worker-src 'self'" },
+    ] })), { source: '/conectar-whatsapp', headers: [
       { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
       { key: 'Content-Security-Policy', value: policy.replace(`script-src ${script}`, `script-src ${script} https://connect.facebook.net`).replace(
         "connect-src 'self'; img-src 'self'", "connect-src 'self' https://www.facebook.com https://graph.facebook.com; img-src 'self' https://www.facebook.com; frame-src https://www.facebook.com https://web.facebook.com https://business.facebook.com https://m.facebook.com https://staticxx.facebook.com",

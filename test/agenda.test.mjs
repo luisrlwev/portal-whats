@@ -76,7 +76,7 @@ test('la agenda confirma por WhatsApp, aísla negocios y conserva el historial d
       assert.equal(input.guide.address, undefined);
       assert.equal(input.guide.googleMapsUrl, undefined);
       return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({
-        reply: '', handoff: false, attachmentKey: null, bookingAction: 'offer', bookingDate: tomorrow,
+        action: 'booking_offer', sourceKeys: [], bookingDate: tomorrow,
       }) }] }] });
     }
     const business = businesses.find(item => String(url).includes(`/${item.phoneId}/messages`));
@@ -261,8 +261,8 @@ test('el resumen por plantilla respeta la hora local, el destinatario y el aisla
   const request = await serve(t, config, { async fetcher(url, options) {
     const body = JSON.parse(options.body);
     if (String(url).endsWith('/responses')) return Response.json({ status: 'completed', output: [{
-      type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ reply: '', handoff: false,
-        attachmentKey: null, bookingAction: 'offer', bookingDate: '2026-12-17' }) }],
+      type: 'message', content: [{ type: 'output_text', text: JSON.stringify({
+        action: 'booking_offer', sourceKeys: [], bookingDate: '2026-12-17' }) }],
     }] });
     const from = businesses.find(business => String(url).includes(`/${business.phoneId}/messages`));
     assert.ok(from);

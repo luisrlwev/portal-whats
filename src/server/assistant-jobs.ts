@@ -3,6 +3,7 @@ import { findBusinessSuspension, requireOwner } from './accounts.ts';
 import type { Database, Queries } from './database.ts';
 import { assistantContextLimit } from '../types.ts';
 import type { AssistantMessage } from '../types.ts';
+import type { attentionPush } from './attention-push.ts';
 
 export const assistantSchema = `
   CREATE TABLE IF NOT EXISTS @assistant_settings (
@@ -37,7 +38,7 @@ export async function isAssistantJobCurrent(query: Queries, job: AssistantJob) {
   job.businessId, job.conversationId, job.messageId, job.lease, Date.now()));
 }
 
-export function assistantJobs(db: Database) {
+export function assistantJobs(db: Database, raiseAttention: ReturnType<typeof attentionPush>['raise']) {
   async function finish(query: Queries, job: AssistantJob) {
     if (await query.run(`DELETE FROM @assistant_jobs WHERE business_id = ? AND conversation_id = ? AND message_id = ? AND lease = ?`,
       job.businessId, job.conversationId, job.messageId, job.lease)) return false;
@@ -90,14 +91,16 @@ export function assistantJobs(db: Database) {
         FROM @messages WHERE business_id = ? AND conversation_id = ? AND id = ?`,
         job.businessId, job.conversationId, job.messageId);
       if (!message) return;
+      // Incoming WhatsApp timestamps are rounded to seconds. Include outgoing replies from that same second.
       const context = await db.all<AssistantInput>(`SELECT m.id, m.direction, m.kind, m.body, m.media_id AS "mediaId" FROM @messages m
-        WHERE m.business_id = ? AND m.conversation_id = ? AND m.occurred_at <= ? AND m.id <> ? AND (
+        WHERE m.business_id = ? AND m.conversation_id = ? AND m.id <> ? AND m.status <> 'failed'
+          AND m.occurred_at <= CASE WHEN m.direction = 'out' THEN ? ELSE ? END AND (
           (m.kind IN ('text', 'audio') AND m.body IS NOT NULL) OR
           (m.kind = 'audio' AND m.direction = 'in' AND m.media_id IS NOT NULL AND m.occurred_at >= ? AND NOT EXISTS (
             SELECT 1 FROM @messages response WHERE response.business_id = m.business_id AND response.conversation_id = m.conversation_id
               AND response.direction = 'out' AND response.status <> 'failed' AND response.occurred_at > m.occurred_at))
         ) ORDER BY m.occurred_at DESC, m.id DESC LIMIT ?`,
-      job.businessId, job.conversationId, job.inboundAt, job.messageId, Date.now() - jobLifetime, assistantContextLimit);
+      job.businessId, job.conversationId, job.messageId, job.inboundAt + 999, job.inboundAt, Date.now() - jobLifetime, assistantContextLimit);
       return { message, context: context.reverse() };
     },
     saveTranscript(job: AssistantJob, messageId: string, transcript: string) {
@@ -107,8 +110,7 @@ export function assistantJobs(db: Database) {
     handoff(job: AssistantJob) {
       return db.transaction(async tx => {
         if (await findBusinessSuspension(tx, job.businessId) || !await isAssistantJobCurrent(tx, job)) return;
-        await tx.run(`UPDATE @conversations SET human_requested_at = COALESCE(human_requested_at, ?) WHERE business_id = ? AND id = ?`,
-          Date.now(), job.businessId, job.conversationId);
+        await raiseAttention(tx, job.businessId, job.conversationId, Date.now());
       });
     },
     finish: (job: AssistantJob) => db.transaction(tx => finish(tx, job)),

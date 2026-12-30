@@ -1,4 +1,5 @@
 import type { Contact, ConversationStatus, Message } from '../types.ts';
+import type { PushKeys } from './attention-push.ts';
 
 export interface Business {
   id: string;
@@ -28,6 +29,7 @@ export interface PortalConfig {
   cronSecret?: string;
   meta?: MetaConfig;
   ai?: { apiKey: string; model: string };
+  attentionPush?: PushKeys;
 }
 
 export interface ConversationRow extends Contact {

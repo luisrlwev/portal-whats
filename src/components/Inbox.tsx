@@ -36,7 +36,8 @@ function mergeById<T extends { id: string }>(first: T[], second: T[]) {
 interface SharedProps { visible: boolean; demo: boolean; scope: string; report: (error: unknown) => void; clearError: () => void }
 type LoadedThread = ThreadPage & { expanded?: boolean };
 
-export function Inbox({ visible, demo, scope, report, clearError, source }: SharedProps & { source?: InboxSource }) {
+export function Inbox({ visible, demo, scope, report, clearError, source, attentionRequest = 0 }:
+  SharedProps & { source?: InboxSource; attentionRequest?: number }) {
   const data = useMemo(() => source ?? inboxApi(scope), [scope, source]);
   const poll = !source;
   const [filters, setFilters] = useState<InboxFilters>({ pending: false, search: '', status: '', assignment: '' });
@@ -58,6 +59,13 @@ export function Inbox({ visible, demo, scope, report, clearError, source }: Shar
     setList(null);
     setFilters(current => ({ ...current, ...changes }));
   }, [clearError]);
+
+  useEffect(() => {
+    if (!attentionRequest) return;
+    setActive(null);
+    setSearchDraft('');
+    updateFilters({ pending: true, search: '', status: '', assignment: '' });
+  }, [attentionRequest, updateFilters]);
 
   useEffect(() => {
     const next = searchDraft.trim();

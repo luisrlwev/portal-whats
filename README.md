@@ -127,6 +127,14 @@ El dueño puede elegir a cualquier integrante activo de su equipo en **Responsab
 
 Cada conversación puede quedar **Abierta**, **En seguimiento** o **Resuelta**. Al resolverla, se retira de **Piden atención**. Si el contacto vuelve a escribir, el portal la reabre y conserva su responsable e historial. En modo soporte se puede consultar este seguimiento.
 
+## Avisos push para el dueño
+
+Genera un par de claves con `npm exec -- web-push generate-vapid-keys`. Guarda ambas en Production de Vercel como `PUSH_VAPID_PUBLIC_KEY` y `PUSH_VAPID_PRIVATE_KEY` y vuelve a desplegar. Conserva el mismo par entre despliegues para mantener las suscripciones existentes.
+
+Desde cada dispositivo, el dueño entra en **Mi cuenta → Notificaciones de atención → Activar avisos** y acepta el permiso del navegador. En iPhone o iPad con iOS o iPadOS 16.4 en adelante, primero agrega Citas por Whats a la pantalla de inicio y abre el portal desde su icono. [Compatibilidad con Web Push en iPhone y iPad](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
+
+El aviso se envía cuando un chat pasa a **Piden atención**. Al tocarlo, el portal abre ese filtro. El aviso oculta el nombre, el número y el contenido de los mensajes. El dueño puede desactivarlo en el mismo dispositivo desde **Mi cuenta**.
+
 ## Agenda propia
 
 En **Agenda → Calendario**, el equipo puede recorrer las semanas y elegir un día para consultar sus horarios libres, ocupados y bloqueados. En **Próximas citas** puede consultar el contacto y el estado de la confirmación. Desde ambas vistas, **Ver ficha** abre el nombre, el número de WhatsApp y el historial del cliente, con citas programadas, pasadas y canceladas. El dueño puede bloquear y desbloquear días desde el calendario, o usar **Disponibilidad** para definir los días de atención, el horario, la duración de la cita, la zona horaria y las reservas por WhatsApp. Cada negocio tiene su propia agenda.

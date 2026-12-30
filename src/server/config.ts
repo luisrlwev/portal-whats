@@ -4,6 +4,7 @@ import { PortalSetupError } from './startup-error.ts';
 import type { DatabaseConfig, MetaConfig, PortalConfig } from './types.ts';
 import { demoClinic } from '../agenda.ts';
 import { loadAdminMfaKey } from './admin-mfa.ts';
+import { readPushKeys } from './attention-push.ts';
 
 const root = process.cwd();
 
@@ -74,6 +75,11 @@ export function loadConfig({ demo = false, env = process.env } = {}): PortalConf
     meta = { graphVersion, appSecret, verifyToken, signup: { appId, configurationId, tokenKey } };
   }
   const cronSecret = env.CRON_SECRET;
+  const attentionPush = readPushKeys(env.PUSH_VAPID_PUBLIC_KEY?.trim(), env.PUSH_VAPID_PRIVATE_KEY?.trim(), origin);
+  if ((env.PUSH_VAPID_PUBLIC_KEY || env.PUSH_VAPID_PRIVATE_KEY) && !attentionPush) {
+    console.error('No se activó Web Push. Revisa la configuración de las claves VAPID.');
+  }
   return { demo: false, port, origin, database, businesses: [], meta, ai, adminMfaKey,
+    attentionPush,
     cronSecret: cronSecret && /^[\x21-\x7e]{16,512}$/.test(cronSecret) ? cronSecret : undefined };
 }

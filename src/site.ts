@@ -4,6 +4,7 @@ export const originalPortalOrigin = 'https://portal-whats.vercel.app';
 export const portalLoginPath = '/login';
 export const portalDashboardPath = '/dashboard';
 export const portalOnboardingHash = '#configuracion';
+export const portalAttentionHash = '#atencion';
 export const appointmentGuidePath = '/guia-agendar-citas-por-whatsapp';
 export const termsOfServicePath = '/condiciones-del-servicio';
 export const agencyName = 'Hago Páginas Web';

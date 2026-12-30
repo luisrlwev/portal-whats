@@ -6,7 +6,7 @@ import { PrivacyLinks } from '../components/PrivacyPage.tsx';
 import { SiteLogo } from '../components/SiteLogo.tsx';
 import { getPrivacyAvailability } from '../server/privacy.ts';
 import { demoClinic } from '../agenda.ts';
-import { portalDashboardPath, portalOnboardingHash, siteName } from '../site.ts';
+import { portalAttentionHash, portalDashboardPath, portalOnboardingHash, siteName } from '../site.ts';
 
 export const getStaticProps = getPrivacyAvailability;
 
@@ -103,7 +103,7 @@ function Login({ demo, notice, privacyAvailable, onAttempt, onLogin }: {
 }
 
 function openDashboard() {
-  const hash = window.location.hash === portalOnboardingHash ? portalOnboardingHash : '';
+  const hash = [portalOnboardingHash, portalAttentionHash].includes(window.location.hash) ? window.location.hash : '';
   window.location.replace(portalDashboardPath + hash);
 }
 
@@ -136,7 +136,9 @@ export default function PortalLogin({ privacyAvailable }: { privacyAvailable: bo
     return () => { mode.abort(); sessionCheck.abort(); };
   }, []);
 
-  return <><Head><title>{`Iniciar sesión | ${siteName}`}</title><meta name="robots" content="noindex" /></Head>
+  return <><Head><title>{`Iniciar sesión | ${siteName}`}</title><meta name="robots" content="noindex" />
+    <link rel="manifest" href="/app.webmanifest" /><link rel="apple-touch-icon" href="/app-icon-192.png" />
+  </Head>
     <Login demo={demo} notice={notice} privacyAvailable={privacyAvailable}
       onAttempt={() => { initialSession.current?.abort(); setNotice(undefined); }} onLogin={openDashboard} />
   </>;

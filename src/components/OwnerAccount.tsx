@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { OwnerPushNotifications } from './OwnerPushNotifications.tsx';
 import type { FormEvent } from 'react';
 import { request } from '../client/api.ts';
 import { accountNameLimit, passwordMaxLength, passwordMinLength } from '../types.ts';
@@ -78,6 +79,7 @@ export function OwnerAccount({ report, clearError, onPasswordChanged }: Props) {
   }}>Volver a cargar</button>;
 
   return <div className="owner-account">
+    <OwnerPushNotifications />
     <form className="admin-card" method="post" onSubmit={saveProfile}>
       <fieldset disabled={saving}>
         <h2>Datos de la cuenta</h2>

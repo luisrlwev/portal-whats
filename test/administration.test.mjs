@@ -74,7 +74,7 @@ test('migra las dos cuentas y permite al superadministrador invitar sin mezclar 
   portal = await createPortal({ ...runtimeConfig, ai: { apiKey: 'fixture', model: 'gpt-6.1-terra' } }, { async fetcher(url) {
     assert.equal(url, 'https://api.openai.com/v1/responses');
     return Response.json({ status: 'completed', usage: { input_tokens: 1000, output_tokens: 200 },
-      output: [{ type: 'message', content: [{ type: 'output_text', text: '{"reply":"Respuesta de prueba","handoff":false}' }] }] });
+      output: [{ type: 'message', content: [{ type: 'output_text', text: '{"action":"missing_information","sourceKeys":[]}' }] }] });
   } });
   server = createServer(portal.handle);
   server.listen(0, '127.0.0.1');

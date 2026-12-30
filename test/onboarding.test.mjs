@@ -45,9 +45,10 @@ test('el dueño retoma la configuración y la prueba verifica su WhatsApp y su c
     const body = JSON.parse(options.body);
     if (url === 'https://api.openai.com/v1/responses') {
       const input = JSON.parse(body.input);
+      const services = input.guide.sources.find(source => source.label === 'Servicios, productos y enlaces');
       const output = input.question.includes('Referencia de prueba') ?
-        { reply: '', handoff: false, bookingAction: 'offer', bookingDate: null, attachmentKey: null } :
-        { reply: 'Atendemos con cita.', handoff: false, attachmentKey: null };
+        { action: 'booking_offer', bookingDate: null, sourceKeys: [] } :
+        { action: 'answer', sourceKeys: [services.key] };
       return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(output) }] }] });
     }
     const id = randomUUID();

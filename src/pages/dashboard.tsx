@@ -15,7 +15,7 @@ import { OwnerAccount } from '../components/OwnerAccount.tsx';
 import { whatsAppWarnings } from '../components/WhatsAppConnectionStatus.tsx';
 import { Agenda } from '../components/Agenda.tsx';
 import { demoClinic } from '../agenda.ts';
-import { portalLoginPath, portalOnboardingHash, siteName } from '../site.ts';
+import { portalAttentionHash, portalLoginPath, portalOnboardingHash, siteName } from '../site.ts';
 
 type SessionEnd = 'sesion-vencida' | 'contrasena-actualizada';
 
@@ -40,7 +40,9 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
   const owner = 'businessRole' in session && session.businessRole === 'owner';
   const canSetUp = owner && !session.demo;
   const [page, setPage] = useState<WorkspacePage>(() => canSetUp &&
+    (typeof window === 'undefined' || window.location.hash !== portalAttentionHash) &&
     (session.openOnboarding || (typeof window !== 'undefined' && window.location.hash === portalOnboardingHash)) ? 'setup' : 'inbox');
+  const [attentionRequest, setAttentionRequest] = useState(0);
   const [setupTarget, setSetupTarget] = useState<OnboardingTarget | null>(null);
   const [showKnowledge, setShowKnowledge] = useState(false);
   const [error, setError] = useState('');
@@ -101,6 +103,21 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
     else setError(errorMessage(failure));
   }, [onEnd, onSupportEnd, scope]);
   const clearError = useCallback(() => setError(''), []);
+
+  useEffect(() => {
+    if (!owner) return;
+    function showAttention() {
+      if (window.location.hash !== portalAttentionHash) return;
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+      focusWorkspace.current = true;
+      setSetupTarget(null);
+      setPage('inbox');
+      setAttentionRequest(count => count + 1);
+    }
+    showAttention();
+    window.addEventListener('hashchange', showAttention);
+    return () => window.removeEventListener('hashchange', showAttention);
+  }, [owner]);
 
   useEffect(() => {
     if (!focusWorkspace.current) return;
@@ -185,7 +202,7 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
         onOpen={target => navigate(target === 'agenda' ? 'agenda' : 'knowledge', target)}
         onExit={() => navigate('inbox')} report={report} clearError={clearError} />}
       {setupTarget && <button className="secondary onboarding-return" type="button" onClick={() => navigate('setup')}>Volver al recorrido</button>}
-      <Inbox visible={inbox} demo={session.demo && !support} scope={scope} report={report} clearError={clearError} />
+      <Inbox visible={inbox} demo={session.demo && !support} scope={scope} report={report} clearError={clearError} attentionRequest={attentionRequest} />
       {showKnowledge && owner && <AssistantPanel visible={page === 'knowledge' && setupTarget !== 'knowledge'} quota={assistantQuota} onEnabled={setAssistantEnabled} report={report} clearError={clearError} />}
       {showKnowledge && <KnowledgeEditor visible={page === 'knowledge' && setupTarget !== 'preview'} scope={scope} mode={support ? 'read' : owner ? 'edit' : 'append'} report={report} clearError={clearError} />}
       {page === 'team' && owner && <TeamManagement onExpired={onEnd} />}
@@ -210,7 +227,7 @@ export default function Dashboard() {
     setSupport(null);
     setSession(null);
     const search = reason ? `?estado=${reason}` : '';
-    const hash = window.location.hash === portalOnboardingHash ? portalOnboardingHash : '';
+    const hash = [portalOnboardingHash, portalAttentionHash].includes(window.location.hash) ? window.location.hash : '';
     window.location.replace(`${portalLoginPath}${search}${hash}`);
   }, []);
 
@@ -240,7 +257,9 @@ export default function Dashboard() {
   }, []);
 
   const workspace = support ?? (session && !('role' in session) ? session : null);
-  return <><Head><title>{`Panel | ${siteName}`}</title><meta name="robots" content="noindex" /></Head>
+  return <><Head><title>{`Panel | ${siteName}`}</title><meta name="robots" content="noindex" />
+    <link rel="manifest" href="/app.webmanifest" /><link rel="apple-touch-icon" href="/app-icon-192.png" />
+  </Head>
     {workspace ? <Workspace key={support?.id ?? workspace.email} session={workspace} onEnd={endSession} onSupportEnd={endSupport} /> :
       session && 'role' in session ? <Administration key={session.email} session={session} onEnd={endSession} onSupport={setSupport} /> :
       <main className="invitation-shell"><section className="login-card">

@@ -26,6 +26,7 @@ import { agendaDate, agendaSettingsInput, agendaToday } from './agenda.ts';
 import type { AgendaAction } from './agenda.ts';
 import { agendaDigestInput } from './agenda-digest.ts';
 import { originalPortalOrigin, siteOrigin } from '../site.ts';
+import { pushEndpoint, sendAttentionPush } from './attention-push.ts';
 
 const cookieName = 'portal_whats_session';
 const loginAccountAttemptLimit = 10;
@@ -152,9 +153,13 @@ async function seedDemo(store: Awaited<ReturnType<typeof openStore>>, config: Po
     JSON.stringify({ ...defaultAgenda, enabled: true }), demoClinic.id);
 }
 
-export async function createPortal(config: PortalConfig, { fetcher, defer }: { fetcher?: typeof fetch; defer?: (work: Promise<void>) => void } = {}) {
+export async function createPortal(config: PortalConfig, { fetcher, defer, sendPush = sendAttentionPush }: {
+  fetcher?: typeof fetch; defer?: (work: Promise<void>) => void; sendPush?: typeof sendAttentionPush;
+} = {}) {
   if (config.database.kind === 'sqlite' && config.database.path !== ':memory:') mkdirSync(dirname(config.database.path), { recursive: true });
   const store = await openStore(config);
+  const push = config.demo ? undefined : config.attentionPush;
+  const flushPush = (businessId?: string) => push && store.attentionPush.flush(subscription => sendPush(push, subscription), businessId);
   if (config.demo) await seedDemo(store, config);
   const alternateOrigin = config.origin === originalPortalOrigin ? siteOrigin : config.origin === siteOrigin ? originalPortalOrigin : null;
   const alternateHost = alternateOrigin && new URL(alternateOrigin).host;
@@ -254,9 +259,9 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
   }
 
   async function scheduleAssistant(businesses: Iterable<string>) {
-    if (!assistant && !config.demo) return;
-    const work = Promise.allSettled(Array.from(businesses, id => runAssistant(id))).then(results => {
-      if (results.some(result => result.status === 'rejected')) console.error('No se pudo procesar una respuesta automática.');
+    if (!assistant && !config.demo && !push) return;
+    const work = Promise.allSettled(Array.from(businesses, id => runAssistant(id).finally(() => flushPush(id)))).then(results => {
+      if (results.some(result => result.status === 'rejected')) console.error('No se pudo procesar la atención de una conversación.');
     });
     if (defer) defer(work);
     else await work;
@@ -272,6 +277,7 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
         if (config.demo || !config.cronSecret || !matchesSecret(req.headers.authorization, `Bearer ${config.cronSecret}`)) {
           throw new HttpError(401, 'Solicitud no autorizada.');
         }
+        await flushPush()?.catch(() => console.error('No se pudo reintentar el envío de avisos push.'));
         if (!config.meta) return json(res, { ok: true });
         const { failures } = await store.agendaDigests.run(Date.now(), whatsapp.sendAgendaDigest);
         if (failures) throw new HttpError(503, 'Algunos resúmenes quedaron pendientes.');
@@ -348,6 +354,28 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
       const account = await store.accounts.session(token);
       if (!account) throw new HttpError(401, 'Inicia sesión para continuar.');
       let businessId = account.business_id;
+
+      if (pathname === '/api/account/attention-push') {
+        if (config.demo || account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede gestionar las notificaciones.');
+        if (method === 'GET') return json(res, { publicKey: push?.publicKey ?? null });
+        const owner = { id: account.id, businessId: account.business_id };
+        if (method === 'PUT') {
+          await store.attentionPush.subscribe(owner, parseJson(await rawBody(req, 4000)));
+          return json(res, { active: true });
+        }
+        if (method === 'POST') {
+          const input = objectFields(parseJson(await rawBody(req, 4000)));
+          const endpoint = pushEndpoint(input.endpoint);
+          if (!endpoint) throw new HttpError(400, 'El dispositivo no tiene una suscripción válida.');
+          if (input.action === 'status') return json(res, { active: await store.attentionPush.active(owner, endpoint) });
+          if (input.action === 'disable') {
+            await store.attentionPush.disable(owner, endpoint);
+            return json(res, { active: false });
+          }
+          throw new HttpError(400, 'Selecciona una acción válida.');
+        }
+        throw new HttpError(405, 'Método no permitido.');
+      }
 
       if (pathname === '/api/account/profile' || pathname === '/api/account/password' || pathname === '/api/account/two-step') {
         if (config.demo || account.role !== 'member' || !account.owner) throw new HttpError(403, 'Solo el dueño puede gestionar su cuenta.');
@@ -688,8 +716,8 @@ export async function createPortal(config: PortalConfig, { fetcher, defer }: { f
           if (!await store.recordLoginAttempt(`assistant-preview:${account.id}`)) throw new HttpError(429, 'Espera unos minutos antes de hacer otra prueba.');
           const guide = await store.readKnowledge(business.id, business.name);
           const answer = wantsPerson(text) ? assistantHandoff : await assistant({ businessId, source: 'preview' }, guide.content, text, history);
-          if (!config.demo && !answer.handoff) await store.onboarding.recordPreview(businessId, guide.version);
-          return json(res, answer);
+          if (!config.demo && 'grounded' in answer && answer.grounded) await store.onboarding.recordPreview(businessId, guide.version);
+          return json(res, { reply: answer.reply, handoff: answer.handoff });
         }
         throw new HttpError(405, 'Método no permitido.');
       }

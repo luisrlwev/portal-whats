@@ -13,6 +13,7 @@ import { agenda, agendaSchema } from './agenda.ts';
 import { agendaDigests, agendaDigestSchema } from './agenda-digest.ts';
 import { onboardingSchema, onboardingStore } from './onboarding.ts';
 import { blankKnowledge, readKnowledge } from './knowledge.ts';
+import { attentionPush, attentionPushSchema } from './attention-push.ts';
 
 export { blankKnowledge } from './knowledge.ts';
 
@@ -73,6 +74,7 @@ export async function openStore(config: PortalConfig) {
       if (postgres) await exec('CREATE SCHEMA IF NOT EXISTS portal_whats;');
       await exec(schema);
       await exec(accountSchema);
+      await exec(attentionPushSchema);
       if (!await get("SELECT id FROM @portal_migrations WHERE id = 'team-inbox-v1'")) {
         await exec(`
           ALTER TABLE @conversations ADD COLUMN work_status TEXT NOT NULL DEFAULT 'open' CHECK (work_status IN ('open','in_progress','resolved'));
@@ -220,11 +222,13 @@ export async function openStore(config: PortalConfig) {
   }
 
   const { get, transaction } = db;
+  const push = attentionPush(db, config.demo ? undefined : config.attentionPush);
   return {
     ...db,
     accounts: accountStore(db, JSON.stringify(blankKnowledge()), config.adminMfaKey),
     whatsappConnections: whatsappConnections(db),
-    assistantJobs: assistantJobs(db),
+    attentionPush: push,
+    assistantJobs: assistantJobs(db, push.raise),
     assistantUsage: assistantUsage(db),
     assistantQuota: assistantQuota(db),
     agenda: agenda(db),

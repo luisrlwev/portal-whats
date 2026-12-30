@@ -186,10 +186,9 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
       await query.run(`UPDATE @conversations SET contact_name = CASE WHEN ? <> '' AND ? >= last_inbound_at THEN ? ELSE contact_name END,
         contact_username=COALESCE(NULLIF(?,''),contact_username),contact_user_id=COALESCE(contact_user_id,?),
         contact_phone=COALESCE(contact_phone,?),
-        last_inbound_at = ?, last_message_at = ?,
-        human_requested_at = COALESCE(?, human_requested_at) WHERE business_id = ? AND id = ?`,
+        last_inbound_at = ?, last_message_at = ? WHERE business_id = ? AND id = ?`,
       name, at, name, username, userId, confirmedPhone, Math.max(inboundAt, conversation.last_inbound_at),
-      Math.max(at, conversation.last_message_at), pendingAt, businessId, id);
+      Math.max(at, conversation.last_message_at), businessId, id);
       if (reopens) {
         await query.run(`UPDATE @conversations SET work_status = 'open', work_status_at = ?, work_version = work_version + 1
           WHERE business_id = ? AND id = ?`, now, businessId, id);
@@ -197,8 +196,9 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
     } else {
       await query.run(`INSERT INTO @conversations (business_id,id,contact,contact_name,last_inbound_at,last_message_at,human_requested_at,
         contact_phone,contact_user_id,contact_username) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-      businessId, id, userId ?? phone, name, inboundAt, at, pendingAt, confirmedPhone, userId, username || null);
+      businessId, id, userId ?? phone, name, inboundAt, at, null, confirmedPhone, userId, username || null);
     }
+    if (pendingAt !== null) await store.attentionPush.raise(query, businessId, id, pendingAt);
     const messageId = randomUUID();
     await query.run(`INSERT INTO @messages (business_id,id,conversation_id,provider_id,direction,kind,body,status,occurred_at,media_id)
       VALUES (?,?,?,?,?,?,?,?,?,?)`, businessId, messageId, id, providerId, direction, kind, body, inbound ? 'received' : 'sent', at,
@@ -318,8 +318,9 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
       const messageId = randomUUID();
       await tx.run(`INSERT INTO @messages (business_id,id,conversation_id,request_id,direction,kind,body,status,occurred_at,author)
         VALUES (?,?,?,?,'out','text',?,'sending',?,?)`, business.id, messageId, id, requestId, outgoing.body, now, automatic ? 'ai' : 'human');
-      await tx.run(`UPDATE @conversations SET last_message_at = ?, human_requested_at = COALESCE(?, human_requested_at)
-        WHERE business_id = ? AND id = ?`, Math.max(now, conversation.last_message_at), outgoing.handoff ? now : null, business.id, id);
+      await tx.run('UPDATE @conversations SET last_message_at = ? WHERE business_id = ? AND id = ?',
+        Math.max(now, conversation.last_message_at), business.id, id);
+      if (outgoing.handoff) await store.attentionPush.raise(tx, business.id, id, now);
       return { message: await requireMessage(tx, business.id, messageId), target, phoneId, token };
     });
     if (!outgoing) return null;

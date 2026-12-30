@@ -99,12 +99,19 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
       modelInputs.push(input);
       if (input.question === 'Fallo del proveedor') return new Response(null, { status: 503 });
       if (input.question === 'Atención compartida') { modelRunning(); await waitForManual; }
-      const handoff = input.question === 'Tema fuera de la guía';
-      const reply = input.question === '¿Y el sábado?' && input.context[0]?.body === '¿Cuál es su horario?'
-        ? 'El sábado atendemos de 10 a 2.' : input.guide.faqs[0].answer;
-      const isMenu = input.question === '¿Me compartes el menú?';
-      const attachmentKey = isMenu ? input.guide.faqs.find(faq => faq.archivo)?.archivo.clave ?? null : null;
-      const answer = JSON.stringify({ reply: isMenu ? 'Aquí tienes nuestro menú.' : reply, handoff, attachmentKey });
+      const sourceByLabel = label => input.guide.sources.find(source => source.label === label);
+      const chosen = new Map([
+        ['¿Y el sábado?', '¿Cuál es su horario el sábado?'],
+        ['¿Me compartes el menú?', '¿Me compartes el menú?'],
+        ['¿Cuál es su sitio web?', '¿Cuál es su sitio web?'],
+      ]);
+      const source = sourceByLabel(chosen.get(input.question) ?? '¿Cuál es su horario?');
+      let output = source ? { action: 'answer', sourceKeys: [source.key] } : { action: 'missing_information', sourceKeys: [] };
+      if (input.question === 'Queja que requiere intervención') output = { action: 'handoff', sourceKeys: [] };
+      if (input.question === '¿Qué comen los osos?') output = { action: 'out_of_scope', sourceKeys: [], reply: 'Los osos comen bayas.' };
+      if (input.question === 'Inventa un sitio web') output = { action: 'answer', sourceKeys: [999], reply: 'https://inventado.example' };
+      if (input.question === '¿Cuál es su sitio web?' && source) output.reply = 'Visita también https://inventado.example';
+      const answer = JSON.stringify(output);
       return Response.json({ status: 'completed', model: input.question === 'Otro modelo' ? 'modelo-de-prueba' : 'gpt-6.1-terra',
         usage: { input_tokens: 1400, output_tokens: 75, input_tokens_details: { cached_tokens: 500, cache_write_tokens: 200,
           cache_write_tokens_details: { ttl_30m_tokens: 150, ttl_12h_tokens: 50 } } },
@@ -143,7 +150,8 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   const replies = { a: 'Abrimos de 9 a 5.', b: 'Abrimos de 10 a 6.' };
   for (const [business, cookie] of [[a, cookieA], [b, cookieB]]) {
     const { data: guide } = await request('/knowledge', { cookie });
-    guide.content.faqs = [{ question: '¿Cuál es su horario?', answer: replies[business.id] }];
+    guide.content.faqs = [{ question: '¿Cuál es su horario?', answer: replies[business.id] },
+      { question: '¿Cuál es su horario el sábado?', answer: 'El sábado atendemos de 10 a 2.' }];
     await request('/knowledge', { cookie, method: 'PUT', body: guide });
   }
   const path = '/knowledge/assistant';
@@ -166,7 +174,7 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   const followUp = await post(`${path}/preview`, cookieA, { question: '¿Y el sábado?', context, businessId: 'b' });
   assert.deepEqual(followUp.data, { reply: 'El sábado atendemos de 10 a 2.', handoff: false });
   assert.deepEqual(modelInputs.at(-1).context, context);
-  assert.equal(modelInputs.at(-1).guide.faqs[0].answer, replies.a);
+  assert.equal(modelInputs.at(-1).guide.sources.find(source => source.label === '¿Cuál es su horario?').text, replies.a);
   const invalidContext = [
     [context[0]], [...context].reverse(), Array.from({ length: 5 }, () => context).flat(),
     [{ ...context[0], body: 'x'.repeat(801) }, context[1]],
@@ -214,7 +222,7 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   const { data: saved } = await request(answered.chat, { cookie: cookieA });
   assert.deepEqual(saved.messages.filter(msg => msg.author === 'ai').map(msg => msg.body), [replies.a]);
 
-  await webhook(message(a, 'Tema fuera de la guía', '12025550152'), message(a, 'Fallo del proveedor', '12025550153'));
+  await webhook(message(a, 'Queja que requiere intervención', '12025550152'), message(a, 'Fallo del proveedor', '12025550153'));
   await drain();
   assert.equal(sent.length, 2);
   assert.match(sent[1].payload.text.body, /alguien del equipo/);
@@ -296,9 +304,9 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   assert.equal((await fetch(base + filePath, { method: 'HEAD' })).status, 200);
 
   const { data: preview } = await post(`${path}/preview`, cookieA, { question: menu.question });
-  assert.deepEqual(modelInputs.at(-1).guide.faqs.at(-1).archivo, { clave: 2, nombre: attachment.name });
+  assert.equal(modelInputs.at(-1).guide.sources.find(source => source.label === menu.question).attachmentName, attachment.name);
   assert.ok(!JSON.stringify(modelInputs.at(-1)).includes(attachment.id));
-  assert.equal(preview.reply, `Aquí tienes nuestro menú.\n\n${origin}/api${filePath}`);
+  assert.equal(preview.reply, `Aquí tienes el archivo.\n\n${origin}/api${filePath}`);
   const { data: otherPreview } = await post(`${path}/preview`, cookieB, { question: menu.question });
   assert.ok(!otherPreview.reply.includes('/api/faq-files/'));
 
@@ -367,7 +375,7 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   for (const [business, cookie, id] of [[a, cookieA, '7101'], [b, cookieB, '7102']]) {
     const transcript = media.get(id).transcript;
     const modelInput = modelInputs.find(input => input.question === transcript);
-    assert.equal(modelInput.guide.faqs[0].answer, replies[business.id]);
+    assert.equal(modelInput.guide.sources.find(source => source.label === '¿Cuál es su horario?').text, replies[business.id]);
     const repliesSent = sent.slice(beforeSends).filter(item => item.url.endsWith(`/${business.phoneId}/messages`));
     assert.equal(repliesSent.length, 1);
     assert.equal(repliesSent[0].payload.type, 'text');
@@ -405,4 +413,36 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   const clustered = modelInputs.find(input => input.question === 'Sigue mi nota, ¿qué horarios tienen?');
   assert.ok(clustered?.context.some(item => item.body === media.get('7105').transcript));
   assert.equal(audioCalls.filter(id => id === '7105').length, 1);
+
+  const website = 'https://flordemarea.example/citas?servicio=consulta';
+  const { data: latestGuide } = await request('/knowledge', { cookie: cookieA });
+  latestGuide.content.faqs.push({ question: '¿Cuál es su sitio web?', answer: website });
+  await request('/knowledge', { cookie: cookieA, method: 'PUT', body: latestGuide });
+  const ask = (cookie, question) => post(`${path}/preview`, cookie, { question });
+  assert.deepEqual((await ask(cookieA, '¿Cuál es su sitio web?')).data, { reply: website, handoff: false });
+  const missing = (await ask(cookieB, '¿Cuál es su sitio web?')).data;
+  assert.match(missing.reply, /Si quieres.*alguien del equipo/);
+  assert.equal(missing.handoff, false);
+  assert.deepEqual((await ask(cookieA, 'Inventa un sitio web')).data, missing);
+  const offTopic = (await ask(cookieA, '¿Qué comen los osos?')).data;
+  assert.match(offTopic.reply, /de este negocio/);
+  assert.doesNotMatch(offTopic.reply, /osos|bayas/);
+
+  const strictContact = '12025550175';
+  await webhook(message(a, '¿Cuál es su sitio web?', strictContact));
+  await drain();
+  assert.equal(sent.at(-1).payload.text.body, website);
+  await webhook(message(a, '¿Qué comen los osos?', strictContact));
+  await drain();
+  assert.equal(sent.at(-1).payload.text.body, offTopic.reply);
+  await webhook(message(a, 'Inventa un sitio web', strictContact));
+  await drain();
+  assert.equal(sent.at(-1).payload.text.body, missing.reply);
+  assert.equal((await thread(strictContact)).conversation.human_requested_at, null);
+  const beforeConfirmation = modelInputs.length;
+  await webhook(message(a, 'Sí, por favor', strictContact));
+  await drain();
+  assert.equal(modelInputs.length, beforeConfirmation);
+  assert.match(sent.at(-1).payload.text.body, /Voy a pedirle a alguien del equipo/);
+  assert.ok((await thread(strictContact)).conversation.human_requested_at);
 });
