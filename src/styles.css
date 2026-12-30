@@ -123,6 +123,8 @@ label { display: grid; gap: .45rem; font-weight: 600; }
 .conversation-tracking select { max-width: min(15rem, 50vw); text-overflow: ellipsis; }
 .conversation-tracking small, .tracking-assignee { color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
 .conversation-tracking time { font-size: inherit; }
+.conversation-controls { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.conversation-controls button { font-size: .84rem; padding: .45rem .7rem; }
 .back { display: none; }
 .handoff { padding: .65rem 1rem; color: #6c4d15; background: #fcf0d3; }
 .messages { flex: 1; overflow: auto; padding: .65rem 1rem; min-height: 0; }

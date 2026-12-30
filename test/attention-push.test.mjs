@@ -94,8 +94,9 @@ test('avisa al dueño al entrar en Piden atención, respeta su dispositivo y eli
   await incoming(a, phone, 'Quiero hablar con una persona');
   assert.deepEqual(pushes, [endpointA]);
   const pending = (await request('/conversations?pending=1', { cookie: ownerA })).data.conversations;
-  await request(`/conversations/${pending[0].id}/messages`, { cookie: ownerA, method: 'POST',
-    body: { requestId: randomUUID(), body: 'Yo te ayudo.' } });
+  await request(`/conversations/${pending[0].id}/work`, { cookie: ownerA, method: 'PUT', body: {
+    status: pending[0].work.status, assigneeId: null, version: pending[0].work.version, manualControl: false,
+  } });
   await incoming(a, phone, 'ASESOR');
   assert.deepEqual(pushes, [endpointA, endpointA]);
 

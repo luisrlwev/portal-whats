@@ -203,7 +203,7 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
     await query.run(`INSERT INTO @messages (business_id,id,conversation_id,provider_id,direction,kind,body,status,occurred_at,media_id)
       VALUES (?,?,?,?,?,?,?,?,?,?)`, businessId, messageId, id, providerId, direction, kind, body, inbound ? 'received' : 'sent', at,
     isMetaId(mediaId) ? mediaId : null);
-    if ((config.ai || (config.demo && businessId === demoClinic.id)) && inbound && canActOnInbound &&
+    if ((config.ai || (config.demo && businessId === demoClinic.id)) && inbound && canActOnInbound && !conversation?.manual_control &&
         (body || audio) && !handoff && at >= (conversation?.last_inbound_at ?? 0)) {
       await store.assistantJobs.enqueue(query, businessId, id, messageId, at);
     }
@@ -262,7 +262,8 @@ export function createWhatsApp(store: Awaited<ReturnType<typeof openStore>>, con
     const messages = await all<Message>(`SELECT id,direction,author,kind,body,status,occurred_at FROM @messages
       WHERE business_id = ? AND conversation_id = ? ${cursor ? 'AND (occurred_at,id) < (?,?)' : ''}
       ORDER BY occurred_at DESC, id DESC LIMIT 51`, businessId, id, ...(cursor ? [cursor.occurred_at, cursor.id] : []));
-    return { conversation: withConversationWork(conversation), canReply: Date.now() - conversation.last_inbound_at < replyWindow,
+    const { assistant_resumed_at: _resumedAt, ...threadContact } = conversation;
+    return { conversation: withConversationWork(threadContact), canReply: Date.now() - conversation.last_inbound_at < replyWindow,
       messages: messages.slice(0, 50).reverse().map(message => ({ ...message, status: visibleStatus(message) })), next: messages.length > 50 ? messages[49].id : null };
   }
 

@@ -85,6 +85,13 @@ export async function openStore(config: PortalConfig) {
         `);
         await run("INSERT INTO @portal_migrations VALUES ('team-inbox-v1')");
       }
+      if (!await get("SELECT id FROM @portal_migrations WHERE id = 'conversation-control-v1'")) {
+        await exec(`
+          ALTER TABLE @conversations ADD COLUMN manual_control INTEGER NOT NULL DEFAULT 0 CHECK (manual_control IN (0, 1));
+          ALTER TABLE @conversations ADD COLUMN assistant_resumed_at BIGINT;
+        `);
+        await run("INSERT INTO @portal_migrations VALUES ('conversation-control-v1')");
+      }
       await exec(whatsappConnectionSchema);
       if (!await get("SELECT id FROM @portal_migrations WHERE id = 'whatsapp-authorization-v1'")) {
         await exec(`

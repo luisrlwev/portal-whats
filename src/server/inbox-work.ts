@@ -7,14 +7,16 @@ import { objectFields } from './types.ts';
 import type { ConversationRow } from './types.ts';
 
 interface Actor { businessId: string; id: string; sessionToken: string }
-export type InboxWorkRow = Pick<ConversationRow, 'work_status' | 'work_status_at' | 'work_version' | 'assigned_account_id'> & { assigned_email: string | null };
+export type InboxWorkRow = Pick<ConversationRow, 'work_status' | 'work_status_at' | 'work_version' | 'assigned_account_id' | 'manual_control'> & {
+  assigned_email: string | null;
+};
 export const inboxWorkJoin = 'LEFT JOIN @accounts assignee ON assignee.id = c.assigned_account_id AND assignee.business_id = c.business_id';
-export const inboxWorkColumns = 'c.work_status, c.work_status_at, c.work_version, c.assigned_account_id, assignee.email AS assigned_email';
+export const inboxWorkColumns = 'c.work_status, c.work_status_at, c.work_version, c.assigned_account_id, c.manual_control, assignee.email AS assigned_email';
 
 export function withConversationWork<T extends InboxWorkRow>(row: T) {
-  const { work_status, work_status_at, work_version, assigned_account_id, assigned_email, ...rest } = row;
+  const { work_status, work_status_at, work_version, assigned_account_id, assigned_email, manual_control, ...rest } = row;
   const work: ConversationWork = {
-    status: work_status, statusChangedAt: work_status_at, version: work_version,
+    status: work_status, statusChangedAt: work_status_at, version: work_version, manualControl: Boolean(manual_control),
     assignee: assigned_account_id && assigned_email ? { id: assigned_account_id, email: assigned_email } : null,
   };
   return { ...rest, work };
@@ -66,12 +68,13 @@ export async function inboxTeam(query: Queries, businessId: string, viewerId: st
 }
 
 export function conversationWorkInput(value: unknown): ConversationWorkInput {
-  const { status, assigneeId, version } = objectFields(value);
+  const { status, assigneeId, version, manualControl } = objectFields(value);
   if (!isWorkStatus(status) || (assigneeId !== null && (typeof assigneeId !== 'string' || !/^(?:legacy:[ab]|(?:legacy:)?[a-f0-9-]{36})$/.test(assigneeId))) ||
-      typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0) {
+      typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0 ||
+      (manualControl !== undefined && typeof manualControl !== 'boolean')) {
     throw new AccountError(400, 'Revisa el estado y el responsable de la conversación.');
   }
-  return { status, assigneeId, version };
+  return { status, assigneeId, version, manualControl };
 }
 
 export function updateConversationWork(db: Database, actor: Actor, conversationId: string, input: ConversationWorkInput) {
@@ -86,7 +89,7 @@ export function updateConversationWork(db: Database, actor: Actor, conversationI
         AND suspended.account_id IS NULL AND ses.token_hash = ? AND ses.expires_at > ?`,
     businessId, id, tokenHash(actor.sessionToken), Date.now());
     if (!account) throw new AccountError(401, 'Inicia sesión para continuar.');
-    const read = () => tx.get<InboxWorkRow>(`SELECT ${inboxWorkColumns}
+    const read = () => tx.get<InboxWorkRow & Pick<ConversationRow, 'human_requested_at'>>(`SELECT ${inboxWorkColumns}, c.human_requested_at
       FROM @conversations c ${inboxWorkJoin} WHERE c.business_id = ? AND c.id = ?`, businessId, conversationId);
     const current = await read();
     if (!current) throw new AccountError(404, 'Conversación no encontrada.');
@@ -96,15 +99,22 @@ export function updateConversationWork(db: Database, actor: Actor, conversationI
     if (input.assigneeId && !await tx.get(`SELECT 1 ${activeMembers} AND a.id = ?`, businessId, input.assigneeId)) {
       throw new AccountError(422, 'Selecciona un integrante activo de este negocio.');
     }
-    if (input.status === current.work_status && input.assigneeId === current.assigned_account_id) return withConversationWork(current).work;
-    if (input.version !== current.work_version) throw new AccountError(409, 'La conversación cambió. Revisa sus datos antes de volver a guardar.');
+    const manualControl = input.manualControl ?? Boolean(current.manual_control);
+    const changingControl = manualControl !== Boolean(current.manual_control);
+    const resuming = input.manualControl === false && (changingControl || current.human_requested_at !== null);
     const changedStatus = input.status !== current.work_status;
+    if (!changedStatus && input.assigneeId === current.assigned_account_id && !changingControl && !resuming) return withConversationWork(current).work;
+    if (input.version !== current.work_version) throw new AccountError(409, 'La conversación cambió. Revisa sus datos antes de volver a guardar.');
     const closing = changedStatus && input.status === 'resolved';
+    const now = Date.now();
     await tx.run(`UPDATE @conversations SET work_status = ?, assigned_account_id = ?, work_status_at = ?, work_version = work_version + 1,
+      manual_control = ?, assistant_resumed_at = COALESCE(?, assistant_resumed_at),
       human_requested_at = CASE WHEN ? = 1 THEN NULL ELSE human_requested_at END
-      WHERE business_id = ? AND id = ?`, input.status, input.assigneeId, changedStatus ? Date.now() : current.work_status_at,
-    closing ? 1 : 0, businessId, conversationId);
-    if (closing) await tx.run('DELETE FROM @assistant_jobs WHERE business_id = ? AND conversation_id = ?', businessId, conversationId);
+      WHERE business_id = ? AND id = ?`, input.status, input.assigneeId, changedStatus ? now : current.work_status_at,
+    manualControl ? 1 : 0, resuming ? now : null, closing || resuming ? 1 : 0, businessId, conversationId);
+    if (closing || changingControl || resuming) {
+      await tx.run('DELETE FROM @assistant_jobs WHERE business_id = ? AND conversation_id = ?', businessId, conversationId);
+    }
     return withConversationWork((await read())!).work;
   });
 }

@@ -20,7 +20,7 @@ export function createDemoInbox(scenario: DemoScenario): InboxSource {
       conversation: {
         id, contact: fixture.contact, contact_name: fixture.name, contact_phone: fixture.contact, contact_username: null,
         last_message_at: lastMessage, human_requested_at: fixture.pending ? lastMessage : null, preview: fixture.texts.at(-1) ?? null,
-        work: { status: 'open', assignee: null, statusChangedAt: null, version: 0 },
+        work: { status: 'open', assignee: null, statusChangedAt: null, version: 0, manualControl: false },
       },
       messages: fixture.texts.map((body, index) => ({
         id: [id, 'fixture', index].join('-'), body, kind: 'text', author: 'human',

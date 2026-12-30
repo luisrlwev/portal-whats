@@ -445,4 +445,56 @@ test('el dueño prueba su guía y la IA atiende solo los negocios activos, sin d
   assert.equal(modelInputs.length, beforeConfirmation);
   assert.match(sent.at(-1).payload.text.body, /Voy a pedirle a alguien del equipo/);
   assert.ok((await thread(strictContact)).conversation.human_requested_at);
+
+  const strictChat = (await thread(strictContact)).chat;
+  async function control(manualControl, status = 200, overrides = {}) {
+    const { data: { conversation: { work } } } = await request(strictChat, { cookie: cookieA });
+    const input = { status: work.status, assigneeId: work.assignee?.id ?? null, version: work.version, manualControl, ...overrides };
+    return (await request(`${strictChat}/work`, { cookie: cookieA, method: 'PUT', body: input, status })).data;
+  }
+  const beforeReturn = sent.length;
+  const resumed = await control(false);
+  assert.equal(resumed.manualControl, false);
+  assert.equal((await thread(strictContact)).conversation.human_requested_at, null);
+  assert.equal(sent.length, beforeReturn);
+  await webhook(message(a, '¿Cuál es su horario?', strictContact));
+  await drain();
+  assert.equal(sent.at(-1).payload.text.body, replies.a);
+
+  const activeModel = new Promise(resolve => { modelRunning = resolve; });
+  waitForManual = new Promise(resolve => { completeModel = resolve; });
+  const beforeTakeover = sent.length;
+  await webhook(message(a, 'Atención compartida', strictContact));
+  let takenControl;
+  try {
+    await Promise.race([activeModel, new Promise((_, reject) => {
+      setTimeout(() => reject(new Error('La IA no inició una respuesta para la prueba de control.')), 5000).unref();
+    })]);
+    takenControl = await control(true);
+  } finally { completeModel(); }
+  await drain();
+  assert.equal(takenControl.manualControl, true);
+  assert.equal(takenControl.status, resumed.status);
+  assert.equal(takenControl.assignee, resumed.assignee);
+  assert.equal(sent.length, beforeTakeover);
+  await control(false, 409, { version: takenControl.version - 1 });
+
+  const beforeManual = modelInputs.length;
+  const humanReply = await post(`${strictChat}/messages`, cookieA, { requestId: randomUUID(), body: 'Yo te ayudo.' });
+  const { data: { messages: history } } = await request(strictChat, { cookie: cookieA });
+  const manualMessage = history.find(item => item.id === humanReply.data.id);
+  const sameSecond = String(Math.floor(manualMessage.occurred_at / 1000));
+  const duringManual = message(a, '¿Cuál es su horario?', strictContact);
+  duringManual.changes[0].value.messages[0].timestamp = sameSecond;
+  await webhook(duringManual);
+  await drain();
+  assert.equal(modelInputs.length, beforeManual);
+  assert.equal((await thread(strictContact)).conversation.work.manualControl, true);
+  await control(false);
+  const afterReturn = message(a, '¿Cuál es su horario?', strictContact);
+  afterReturn.changes[0].value.messages[0].timestamp = sameSecond;
+  await webhook(afterReturn);
+  await drain();
+  assert.equal(modelInputs.length, beforeManual + 1);
+  assert.equal(sent.at(-1).payload.text.body, replies.a);
 });

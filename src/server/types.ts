@@ -40,6 +40,8 @@ export interface ConversationRow extends Contact {
   work_status_at: number | null;
   work_version: number;
   assigned_account_id: string | null;
+  manual_control: number;
+  assistant_resumed_at: number | null;
 }
 
 export interface MessageRow extends Message {

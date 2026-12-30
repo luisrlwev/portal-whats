@@ -113,8 +113,9 @@ export interface InboxMember { id: string; email: string }
 export interface InboxTeam { viewerId: string; owner: boolean; members: InboxMember[] }
 export interface ConversationWork {
   status: ConversationStatus; assignee: InboxMember | null; statusChangedAt: number | null; version: number;
+  manualControl: boolean;
 }
-export interface ConversationWorkInput { status: ConversationStatus; assigneeId: string | null; version: number }
+export interface ConversationWorkInput { status: ConversationStatus; assigneeId: string | null; version: number; manualControl?: boolean }
 export interface TrackedContact extends Contact { work: ConversationWork }
 export interface ConversationSummary extends TrackedContact { preview: string | null }
 export interface InboxPage { conversations: ConversationSummary[]; next: string | null; humanPending: number }

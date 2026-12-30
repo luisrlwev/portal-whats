@@ -28,13 +28,15 @@ const allowsAutomaticReplies = (businessId: string) => `NOT EXISTS (
   SELECT 1 FROM @assistant_settings settings WHERE settings.business_id = ${businessId} AND settings.enabled = 0)`;
 
 export async function isAssistantJobCurrent(query: Queries, job: AssistantJob) {
+  // A manual reply from before an explicit return to AI can share the next inbound's WhatsApp timestamp.
   return Boolean(await query.get(`SELECT 1 FROM @assistant_jobs j
       JOIN @conversations c ON c.business_id = j.business_id AND c.id = j.conversation_id
       WHERE j.business_id = ? AND j.conversation_id = ? AND j.message_id = ? AND j.lease = ? AND j.lease_until > ?
-        AND c.human_requested_at IS NULL AND ${allowsAutomaticReplies('j.business_id')}
+        AND c.human_requested_at IS NULL AND c.manual_control = 0 AND ${allowsAutomaticReplies('j.business_id')}
         AND NOT EXISTS (SELECT 1 FROM @suspended_businesses s WHERE s.business_id = j.business_id)
         AND NOT EXISTS (SELECT 1 FROM @messages m WHERE m.business_id = j.business_id AND m.conversation_id = j.conversation_id
-          AND m.direction = 'out' AND m.author = 'human' AND m.status <> 'failed' AND m.occurred_at >= j.inbound_at)`,
+          AND m.direction = 'out' AND m.author = 'human' AND m.status <> 'failed' AND m.occurred_at >= j.inbound_at
+          AND (c.assistant_resumed_at IS NULL OR m.occurred_at > c.assistant_resumed_at))`,
   job.businessId, job.conversationId, job.messageId, job.lease, Date.now()));
 }
 

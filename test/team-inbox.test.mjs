@@ -69,7 +69,7 @@ test('la bandeja busca por negocio y comparte el seguimiento con permisos de equ
 
   const [found] = await list({ q: 'jose NINO' });
   assert.equal(found.contact_name, 'José Niño');
-  assert.deepEqual(found.work, { status: 'open', assignee: null, statusChangedAt: null, version: 0 });
+  assert.deepEqual(found.work, { status: 'open', assignee: null, statusChangedAt: null, version: 0, manualControl: false });
   const chat = `/conversations/${found.id}`;
   const work = (body, cookie = owner, status = 200) => request(`${chat}/work`, { cookie, method: 'PUT', body, status });
   for (const query of ['+1 (202) 555-0101', 'COTIZACION', '20%']) assert.deepEqual((await list({ q: query })).map(row => row.id), [found.id]);
@@ -92,6 +92,7 @@ test('la bandeja busca por negocio y comparte el seguimiento con permisos de equ
   assert.deepEqual((await work(assign)).data, assigned);
   assert.deepEqual((await list({ status: 'in_progress', assignment: 'mine' }, collaborator)).map(row => row.id), [found.id]);
   assert.equal((await list({ status: 'in_progress', assignment: 'unassigned' })).length, 0);
+  await work({ ...assign, version: 1, manualControl: true }, forbiddenCollaborator, 403);
   await work({ ...assign, status: 'resolved', version: 1 }, forbiddenCollaborator, 403);
   await work({ ...assign, status: 'resolved', version: 0 }, collaborator, 409);
   const { data: resolved } = await work({ ...assign, status: 'resolved', version: 1 }, collaborator);

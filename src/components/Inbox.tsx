@@ -174,7 +174,8 @@ export function Inbox({ visible, demo, scope, report, clearError, source, attent
                 <span className={`work-status work-${row.work.status}`}>{conversationStatusLabels[row.work.status]}</span>
                 <span title={row.work.assignee?.email}>{row.work.assignee?.id === team?.viewerId && row.work.assignee ? 'Asignada a ti' : row.work.assignee?.email ?? 'Sin asignar'}</span>
               </span>}
-              {row.human_requested_at !== null && <span className="priority">Requiere atención humana</span>}</span>
+              {row.human_requested_at !== null && <span className="priority">Requiere atención humana</span>}
+              {row.work.manualControl && row.human_requested_at === null && <span className="priority">Atención manual</span>}</span>
           </button>;
         }) : <p className="inbox-empty" role="status">Cargando conversaciones…</p>}
         {list && !list.conversations.length && <p className="inbox-empty">
@@ -297,8 +298,8 @@ function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInb
     finally { paused.current = false; setPaging(false); }
   }
 
-  async function saveWork(changes: Partial<Pick<ConversationWorkInput, 'status' | 'assigneeId'>>) {
-    if (!data.updateWork || !thread || tracking) return;
+  async function saveWork(changes: Partial<Omit<ConversationWorkInput, 'version'>>) {
+    if (!data.updateWork || !thread || tracking || sending || paging) return;
     const { work } = thread.conversation;
     setTracking(true);
     setTrackingNotice('');
@@ -306,9 +307,11 @@ function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInb
     try {
       const saved = await data.updateWork(id, { status: work.status, assigneeId: work.assignee?.id ?? null, version: work.version, ...changes });
       setThread(current => current && current.conversation.work.version <= saved.version
-        ? { ...current, conversation: { ...current.conversation, work: saved } } : current);
+        ? { ...current, conversation: { ...current.conversation, work: saved,
+          ...(changes.manualControl === false && { human_requested_at: null }) } } : current);
       await Promise.all([refresh(), refreshInbox()]);
-      setTrackingNotice('Seguimiento actualizado.');
+      setTrackingNotice(changes.manualControl === true ? 'El equipo tomó el control de la conversación.' :
+        changes.manualControl === false ? 'Conversación devuelta a la IA.' : 'Seguimiento actualizado.');
     } catch (failure) {
       report(failure);
       await refresh();
@@ -327,7 +330,8 @@ function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInb
       <div className="chat-person"><h2>{name}</h2><span>{contactLabel(conversation)}</span></div>
       {demo && <button className="secondary" type="button" onClick={() => { setDemoError(''); dialog.current?.showModal(); }}>Simular mensaje</button>}
     </header>
-    {showTracking && <ConversationTracking work={conversation.work} team={team} busy={tracking} notice={trackingNotice} onChange={saveWork} />}
+    {showTracking && <ConversationTracking work={conversation.work} team={team} busy={tracking || sending || paging} notice={trackingNotice}
+      needsAttention={conversation.human_requested_at !== null} onChange={saveWork} />}
     {conversation.human_requested_at !== null && <p className="handoff">Esta conversación requiere atención del equipo.</p>}
     <div className="messages" role="log" aria-label="Historial de la conversación" tabIndex={0} ref={pane}>
       {next && <button type="button" className="secondary more" disabled={paging || sending} onClick={() => void more()}>Ver anteriores</button>}
@@ -354,12 +358,13 @@ function Chat({ id, visible, demo, scope, onBack, report, clearError, refreshInb
   </div>;
 }
 
-function ConversationTracking({ work, team, busy, notice, onChange }: {
-  work: ConversationWork; team: InboxTeam | null; busy: boolean; notice: string;
-  onChange: (input: Partial<Pick<ConversationWorkInput, 'status' | 'assigneeId'>>) => Promise<void>;
+function ConversationTracking({ work, team, busy, notice, needsAttention, onChange }: {
+  work: ConversationWork; team: InboxTeam | null; busy: boolean; notice: string; needsAttention: boolean;
+  onChange: (input: Partial<Omit<ConversationWorkInput, 'version'>>) => Promise<void>;
 }) {
   const assigneeId = work.assignee?.id ?? '';
   const canEdit = team && (team.owner || !assigneeId || team.viewerId === assigneeId);
+  const canReturnToAi = work.manualControl || needsAttention;
 
   return <section className="conversation-tracking" aria-label="Seguimiento de conversación">
     {canEdit ? <>
@@ -381,7 +386,14 @@ function ConversationTracking({ work, team, busy, notice, onChange }: {
       <span className="tracking-assignee">{work.assignee?.email ?? 'Sin asignar'}</span>
     </>}
     {work.statusChangedAt !== null && <small>Estado actualizado el <time dateTime={new Date(work.statusChangedAt).toISOString()}>{fullDate.format(work.statusChangedAt)}</time></small>}
-    <span className="sr-only" role="status">{busy ? 'Guardando seguimiento…' : notice}</span>
+    {(canEdit || work.manualControl) && <div className="conversation-controls" role="group" aria-label="Control de respuestas">
+      {work.manualControl && <span className="pill demo">Atención manual</span>}
+      {canEdit && canReturnToAi && <button className="primary" type="button" disabled={busy}
+        onClick={() => void onChange({ manualControl: false })}>Devolver conversación a la IA</button>}
+      {canEdit && !work.manualControl && <button className="secondary" type="button" disabled={busy}
+        onClick={() => void onChange({ manualControl: true })}>Tomar el control de la conversación</button>}
+    </div>}
+    <span className="sr-only" role="status">{busy ? 'Actualizando conversación…' : notice}</span>
   </section>;
 }
 
