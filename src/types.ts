@@ -34,6 +34,7 @@ export interface WhatsAppStatus {
 }
 export interface Session {
   name: string; email: string; displayPhone: string; demo: boolean; connected: boolean; businessRole: BusinessRole;
+  agendaVisible?: boolean;
   assistantEnabled?: boolean;
   openOnboarding?: boolean;
   assistantQuota?: AssistantQuotaStatus;
@@ -42,6 +43,8 @@ export interface Session {
 export interface OnboardingProgress {
   knowledge: boolean;
   agenda: boolean;
+  reservations: boolean | null;
+  agendaVisible: boolean;
   preview: boolean;
   assistantAvailable: boolean;
   assistantEnabled: boolean;

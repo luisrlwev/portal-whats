@@ -540,7 +540,9 @@ export async function createPortal(config: PortalConfig, { fetcher, defer, sendP
         const { name, displayPhone } = business;
         const owner = account.role === 'member' && account.owner;
         const status = owner && signup ? whatsappStatus(await store.whatsappConnections.read(businessId)) : null;
+        const { agendaVisible } = await store.agenda.availability(businessId);
         return json(res, { name, email: account.email, displayPhone, demo: config.demo, connected: await isConnected(business.id), businessRole: owner ? 'owner' : 'collaborator',
+          ...(agendaVisible && { agendaVisible }),
           ...(status && { whatsappStatus: status.status }),
           ...(owner && !config.demo && await store.onboarding.opensOnLogin(businessId) && { openOnboarding: true }),
           ...(assistant && owner && { assistantQuota: await store.assistantQuota.notice(business.id) }),
@@ -556,7 +558,9 @@ export async function createPortal(config: PortalConfig, { fetcher, defer, sendP
         };
         if (method === 'GET') return json(res, await store.onboarding.progress(business, capabilities));
         const { action } = objectFields(parseJson(await rawBody(req, 1000)));
-        if (action !== 'later' && action !== 'start-test' && action !== 'finish') throw new HttpError(400, 'Selecciona un paso válido.');
+        if (action !== 'later' && action !== 'disable-bookings' && action !== 'start-test' && action !== 'finish') {
+          throw new HttpError(400, 'Selecciona un paso válido.');
+        }
         return json(res, await store.onboarding.update(business, { id: account.id, businessId }, capabilities, action));
       }
       if (pathname.startsWith('/api/whatsapp/connection')) {

@@ -44,6 +44,7 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
     (session.openOnboarding || (typeof window !== 'undefined' && window.location.hash === portalOnboardingHash)) ? 'setup' : 'inbox');
   const [attentionRequest, setAttentionRequest] = useState(0);
   const [setupTarget, setSetupTarget] = useState<OnboardingTarget | null>(null);
+  const [agendaVisible, setAgendaVisible] = useState(session.agendaVisible ?? false);
   const [showKnowledge, setShowKnowledge] = useState(false);
   const [error, setError] = useState('');
   const [loggingOut, setLoggingOut] = useState(false);
@@ -125,6 +126,12 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
     workspaceHeading.current?.focus();
   }, [page, setupTarget]);
 
+  useEffect(() => {
+    if (page !== 'agenda' || agendaVisible || setupTarget === 'agenda') return;
+    focusWorkspace.current = true;
+    setPage(canSetUp ? 'setup' : 'inbox');
+  }, [agendaVisible, canSetUp, page, setupTarget]);
+
   function navigate(next: WorkspacePage, target: OnboardingTarget | null = null) {
     if (next !== page || target !== setupTarget) focusWorkspace.current = true;
     if (next === 'knowledge') setShowKnowledge(true);
@@ -178,7 +185,7 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
       <nav aria-label="Portal">
         {canSetUp && <button type="button" aria-current={page === 'setup' ? 'page' : undefined} onClick={() => navigate('setup')}>Configuración inicial</button>}
         <button type="button" aria-current={inbox ? 'page' : undefined} onClick={() => navigate('inbox')}>Conversaciones</button>
-        {!support && <button type="button" aria-current={page === 'agenda' ? 'page' : undefined} onClick={() => navigate('agenda')}>Agenda</button>}
+        {!support && agendaVisible && <button type="button" aria-current={page === 'agenda' ? 'page' : undefined} onClick={() => navigate('agenda')}>Agenda</button>}
         <button type="button" aria-current={page === 'knowledge' ? 'page' : undefined} onClick={() => navigate('knowledge')}>Base de conocimiento</button>
         {owner && <button type="button" aria-current={page === 'team' ? 'page' : undefined} onClick={() => navigate('team')}>Equipo</button>}
         {owner && <button type="button" aria-current={page === 'branding' ? 'page' : undefined} onClick={() => navigate('branding')}>Personalización</button>}
@@ -200,6 +207,7 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
       {inbox && !session.connected && !whatsAppWarning && <p className="notice" role="status">WhatsApp está pendiente de conexión.</p>}
       {page === 'setup' && canSetUp && <Onboarding
         onOpen={target => navigate(target === 'agenda' ? 'agenda' : 'knowledge', target)}
+        onAgendaVisibility={setAgendaVisible}
         onExit={() => navigate('inbox')} report={report} clearError={clearError} />}
       {setupTarget && <button className="secondary onboarding-return" type="button" onClick={() => navigate('setup')}>Volver al recorrido</button>}
       <Inbox visible={inbox} demo={session.demo && !support} scope={scope} report={report} clearError={clearError} attentionRequest={attentionRequest} />
@@ -208,7 +216,9 @@ function Workspace({ session, onEnd, onSupportEnd }: { session: Session | Suppor
       {page === 'team' && owner && <TeamManagement onExpired={onEnd} />}
       {page === 'account' && owner && !session.demo && <OwnerAccount report={report} clearError={clearError}
         onPasswordChanged={() => onEnd('contrasena-actualizada')} />}
-      {page === 'agenda' && !support && <Agenda owner={owner} initialView={setupTarget === 'agenda' ? 'settings' : 'calendar'} report={report} clearError={clearError} />}
+      {page === 'agenda' && !support && (agendaVisible || setupTarget === 'agenda') &&
+        <Agenda owner={owner} initialView={setupTarget === 'agenda' ? 'settings' : 'calendar'} onAgendaVisibility={setAgendaVisible}
+          report={report} clearError={clearError} />}
       {page === 'branding' && owner && (branding ? <BrandingSettings branding={branding} onSave={setBranding} report={report} clearError={clearError} /> :
         loadingBranding ? <p role="status">Cargando personalización…</p> :
           <button type="button" className="secondary" onClick={() => { clearError(); setBrandingReload(value => value + 1); }}>Volver a cargar</button>)}

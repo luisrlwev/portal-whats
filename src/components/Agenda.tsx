@@ -15,8 +15,9 @@ function delivery(status: string | null) {
   return 'Envío sin confirmar';
 }
 
-export function Agenda({ owner, initialView = 'calendar', report, clearError }: {
-  owner: boolean; initialView?: 'calendar' | 'settings'; report: (error: unknown) => void; clearError: () => void;
+export function Agenda({ owner, initialView = 'calendar', onAgendaVisibility, report, clearError }: {
+  owner: boolean; initialView?: 'calendar' | 'settings'; onAgendaVisibility: (visible: boolean) => void;
+  report: (error: unknown) => void; clearError: () => void;
 }) {
   const [data, setData] = useState<AgendaReport | null>(null);
   const [settings, setSettings] = useState<AgendaSettings | null>(null);
@@ -34,11 +35,16 @@ export function Agenda({ owner, initialView = 'calendar', report, clearError }: 
     const controller = new AbortController();
     request<AgendaReport>('/agenda', 'GET', undefined, controller.signal).then(current => {
       setData(current);
-      setSettings(current.settings);
+      setSettings({ ...current.settings, enabled: current.settings.enabled || initialView === 'settings' });
     }).catch(error => { if (!wasAborted(error)) report(error); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [report]);
+  }, [initialView, report]);
+
+  const agendaVisible = data?.agendaVisible;
+  useEffect(() => {
+    if (agendaVisible !== undefined) onAgendaVisibility(agendaVisible);
+  }, [agendaVisible, onAgendaVisibility]);
 
   async function change(path: string, method: 'PUT' | 'POST', input: unknown, message: string) {
     if (busy) return false;
@@ -157,7 +163,9 @@ export function Agenda({ owner, initialView = 'calendar', report, clearError }: 
           <label>Duración en minutos<input type="number" min="5" max="120" required value={settings.duration || ''}
             onChange={event => edit({ duration: Number(event.target.value) })} /></label>
         </div>
-        <div><button className="primary" disabled={busy}>Guardar disponibilidad</button></div>
+        <div><button className="primary" disabled={busy}>
+          {!data.settings.enabled && settings.enabled ? 'Guardar y activar reservas' : 'Guardar disponibilidad'}
+        </button></div>
       </form>
       <h3>Fechas bloqueadas</h3>
       <form className="agenda-actions" onSubmit={blockDate}>

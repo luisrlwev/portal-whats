@@ -46,7 +46,7 @@ test('el dueño retoma la configuración y la prueba verifica su WhatsApp y su c
     if (url === 'https://api.openai.com/v1/responses') {
       const input = JSON.parse(body.input);
       const services = input.guide.sources.find(source => source.label === 'Servicios, productos y enlaces');
-      const output = input.question.includes('Referencia de prueba') ?
+      const output = input.agenda && input.question.includes('Referencia de prueba') ?
         { action: 'booking_offer', bookingDate: null, sourceKeys: [] } :
         { action: 'answer', sourceKeys: [services.key] };
       return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(output) }] }] });
@@ -78,20 +78,25 @@ test('el dueño retoma la configuración y la prueba verifica su WhatsApp y su c
   const change = async (action, cookie = owner, status = 200) => (await request('/onboarding', { cookie, method: 'POST', body: { action }, status })).data;
   assert.equal((await request('/session', { cookie: fresh })).data.openOnboarding, true);
   assert.equal((await request('/session', { cookie: owner })).data.openOnboarding, undefined);
+  assert.equal((await read(fresh)).reservations, null);
+  assert.equal((await read(fresh)).agendaVisible, false);
   await request('/onboarding', { cookie: member, status: 403 });
   await change('later', member, 403);
+  await change('disable-bookings', member, 403);
   await change('later', fresh);
   assert.equal((await request('/session', { cookie: fresh })).data.openOnboarding, undefined);
   await change('start-test', owner, 409);
 
-  async function editGuide(services) {
-    const { data } = await request('/knowledge', { cookie: owner });
-    await request('/knowledge', { cookie: owner, method: 'PUT', body: { ...data, content: { ...data.content, services } } });
+  async function editGuide(services, cookie = owner) {
+    const { data } = await request('/knowledge', { cookie });
+    await request('/knowledge', { cookie, method: 'PUT', body: { ...data, content: { ...data.content, services } } });
   }
+  const saveAgenda = (enabled, cookie = owner) => request('/agenda/settings', { cookie, method: 'PUT',
+    body: { ...defaultAgenda, enabled, weekdays: [0, 1, 2, 3, 4, 5, 6] } });
   const preview = question => request('/knowledge/assistant/preview', { cookie: owner, method: 'POST', body: { question } });
   await editGuide('Consultas con cita.');
-  await request('/agenda/settings', { cookie: owner, method: 'PUT',
-    body: { ...defaultAgenda, enabled: true, weekdays: [0, 1, 2, 3, 4, 5, 6] } });
+  await saveAgenda(true);
+  assert.equal((await request('/session', { cookie: owner })).data.agendaVisible, true);
   await preview('Quiero hablar con una persona.');
   assert.equal((await read()).preview, false);
   await preview('¿Con qué servicios cuentan?');
@@ -139,4 +144,53 @@ test('el dueño retoma la configuración y la prueba verifica su WhatsApp y su c
   assert.equal((await change('finish')).completed, true);
   assert.equal((await read(await login(businesses[0].email))).completed, true);
   assert.equal((await read(other)).completed, false);
+
+  const paused = await change('disable-bookings');
+  assert.equal(paused.reservations, false);
+  assert.equal(paused.completed, true);
+  assert.equal(paused.agendaVisible, true);
+  const { data: pausedAgenda } = await request('/agenda', { cookie: owner });
+  assert.equal(pausedAgenda.settings.enabled, false);
+  assert.deepEqual(pausedAgenda.settings.weekdays, [0, 1, 2, 3, 4, 5, 6]);
+  assert.equal(pausedAgenda.appointments.length, 1);
+  await saveAgenda(true);
+  assert.equal((await read()).reservations, true);
+
+  await editGuide('Venta de productos para el hogar.', other);
+  await request('/knowledge/assistant', { cookie: other, method: 'PUT', body: { enabled: false } });
+  await change('start-test', other, 409);
+  const withoutBookings = await change('disable-bookings', other);
+  assert.equal(withoutBookings.reservations, false);
+  assert.equal(withoutBookings.agendaVisible, false);
+  assert.equal((await request('/session', { cookie: other })).data.agendaVisible, undefined);
+  const firstMessageTest = (await change('start-test', other)).test;
+  assert.match(firstMessageTest.message, /qué servicios ofrecen/);
+  await saveAgenda(true, other);
+  assert.equal((await read(other)).test, null);
+  assert.equal((await request('/session', { cookie: other })).data.agendaVisible, true);
+  const disabledAgain = await change('disable-bookings', other);
+  assert.equal(disabledAgain.agendaVisible, false);
+  const { test: messageTest } = await change('start-test', other);
+  assert.notEqual(messageTest.message, firstMessageTest.message);
+  await change('finish', other, 409);
+
+  const contact = '12025550355';
+  const message = inbound(messageTest.message);
+  message.messages[0].from = contact;
+  const beforeInbound = sends.length;
+  await webhook(businesses[1], message);
+  assert.equal(sends.length, beforeInbound);
+  const { data: { conversations: [thread] } } = await request(`/conversations?q=${contact}`, { cookie: other });
+  const received = (await read(other)).test;
+  assert.equal(received.received, true);
+  assert.equal(received.replyDelivered, false);
+  await request(`/conversations/${thread.id}/messages`, { cookie: other, method: 'POST',
+    body: { requestId: randomUUID(), body: 'Hola, vendemos productos para el hogar.' } });
+  await change('finish', other, 409);
+  await webhook(businesses[1], { statuses: [{ id: sends.at(-1).id, status: 'delivered' }] });
+  const verified = (await read(other)).test;
+  assert.equal(verified.replyDelivered, true);
+  assert.equal(verified.bookingConfirmed, false);
+  assert.equal((await change('finish', other)).completed, true);
+  assert.equal((await request('/agenda', { cookie: other })).data.appointments.length, 0);
 });

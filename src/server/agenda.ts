@@ -108,10 +108,30 @@ export async function agendaDayAppointments(query: Queries, businessId: string, 
   return rows.filter(row => localParts(format, row.startsAt).date === date);
 }
 
-export const agendaSettings = async (query: Queries, businessId: string): Promise<AgendaSettings> => {
+async function savedAgendaSettings(query: Queries, businessId: string): Promise<AgendaSettings | null> {
   const row = await query.get<{ settings: string }>('SELECT settings FROM @agenda_settings WHERE business_id = ?', businessId);
-  return row ? { ...defaultAgenda, ...JSON.parse(row.settings) as Partial<AgendaSettings> } : defaultAgenda;
-};
+  return row ? { ...defaultAgenda, ...JSON.parse(row.settings) as Partial<AgendaSettings> } : null;
+}
+
+export const agendaSettings = async (query: Queries, businessId: string) => (await savedAgendaSettings(query, businessId)) ?? defaultAgenda;
+
+export async function agendaAvailability(query: Queries, businessId: string) {
+  const saved = await savedAgendaSettings(query, businessId);
+  const agendaVisible = Boolean(saved?.enabled ||
+    await query.get('SELECT 1 FROM @agenda_appointments WHERE business_id = ? LIMIT 1', businessId));
+  return { reservations: saved?.enabled ?? null, settings: saved ?? defaultAgenda, agendaVisible };
+}
+
+export async function saveAgendaSettings(tx: Queries, businessId: string, settings: AgendaSettingsUpdate) {
+  const previous = await savedAgendaSettings(tx, businessId);
+  const includeLocation = settings.includeLocation ?? previous?.includeLocation ?? defaultAgenda.includeLocation;
+  await tx.run(`INSERT INTO @agenda_settings (business_id, settings) VALUES (?, ?)
+    ON CONFLICT (business_id) DO UPDATE SET settings = excluded.settings`, businessId, JSON.stringify({ ...settings, includeLocation }));
+  await tx.run('DELETE FROM @agenda_offers WHERE business_id = ?', businessId);
+  if (previous?.enabled !== settings.enabled) {
+    await tx.run('UPDATE @business_onboarding SET test_code = NULL WHERE business_id = ? AND completed_at IS NULL', businessId);
+  }
+}
 
 const closedDates = (query: Queries, businessId: string, start: string) =>
   query.all<{ date: string }>('SELECT local_date AS date FROM @agenda_closed_dates WHERE business_id = ? AND local_date >= ? ORDER BY local_date', businessId, start);
@@ -199,6 +219,7 @@ export type AgendaAction = { type: 'offer'; date?: string | null } | { type: 'ch
 export function agenda(db: Database) {
   return {
     settings: (businessId: string) => agendaSettings(db, businessId),
+    availability: (businessId: string) => agendaAvailability(db, businessId),
     async calendar(businessId: string, date?: string): Promise<AgendaCalendarWeek> {
       const settings = await agendaSettings(db, businessId);
       const { timeZone } = settings;
@@ -263,7 +284,7 @@ export function agenda(db: Database) {
       return { name, phone, appointments, next: rows[customerPageSize] ? rows[customerPageSize - 1].id : null };
     },
     async report(businessId: string): Promise<AgendaReport> {
-      const settings = await agendaSettings(db, businessId);
+      const { settings, agendaVisible } = await agendaAvailability(db, businessId);
       const appointments = await db.all<Appointment>(`
         SELECT a.id, a.starts_at AS "startsAt", a.ends_at AS "endsAt", a.time_zone AS "timeZone",
           c.contact_name AS "contactName", c.contact_phone AS "contactPhone", m.status AS confirmation
@@ -271,15 +292,12 @@ export function agenda(db: Database) {
         LEFT JOIN @messages m ON m.business_id = a.business_id AND m.conversation_id = a.conversation_id AND m.request_id = a.request_id
         WHERE a.business_id = ? AND a.cancelled_at IS NULL AND a.ends_at > ? ORDER BY a.starts_at LIMIT 200`, businessId, Date.now());
       const dates = await closedDates(db, businessId, localParts(datesIn(settings.timeZone), Date.now()).date);
-      return { settings, appointments, closedDates: dates.map(row => row.date) };
+      return { settings, agendaVisible, appointments, closedDates: dates.map(row => row.date) };
     },
     setSettings(actor: Owner, settings: AgendaSettingsUpdate) {
       return db.transaction(async tx => {
         await requireOwner(tx, actor);
-        const includeLocation = settings.includeLocation ?? (await agendaSettings(tx, actor.businessId)).includeLocation;
-        await tx.run(`INSERT INTO @agenda_settings (business_id, settings) VALUES (?, ?)
-          ON CONFLICT (business_id) DO UPDATE SET settings = excluded.settings`, actor.businessId, JSON.stringify({ ...settings, includeLocation }));
-        await tx.run('DELETE FROM @agenda_offers WHERE business_id = ?', actor.businessId);
+        await saveAgendaSettings(tx, actor.businessId, settings);
       });
     },
     setClosedDate(actor: Owner, date: string, closed: boolean) {

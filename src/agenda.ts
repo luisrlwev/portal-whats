@@ -31,6 +31,7 @@ export interface Appointment extends AgendaAppointmentTime {
 
 export interface AgendaReport {
   settings: AgendaSettings;
+  agendaVisible: boolean;
   appointments: Appointment[];
   closedDates: string[];
 }
